@@ -29,13 +29,13 @@
 - f93b836: feat: calculate paired policy effects from matched Monte Carlo runs
 - ad93e35: docs: record advanced experiment delivery and CI status
 - 125d136: docs: correct final commit and current CI record
-- [current CLI declaration correction follows]
+- 7aa4195: fix: restore policy matrix CLI summary declaration
 
 ## Validation status
 
 - Previous release baseline: local clean Release build, 3/3 CTest, 3/3 Python launcher tests, syntax checks, scenario runs and installation check were reported passing.
-- CI run 51502897265 for commit ad93e35 was queued at the last check; Ubuntu, Windows and macOS jobs had not started. Overall CI is pending, not green.
-- A final source-tree review found the CLI summary declaration had regressed in a later tree update; this commit restores the declaration before relying on CI.
+- CI run 51503005260 for the corrected CLI commit 7aa4195 was queued at the last check; Ubuntu, Windows and macOS jobs had not started. Overall CI is pending, not green.
+- A final source-tree review found the CLI summary declaration had regressed in a later tree update; commit 7aa4195 restores the declaration before relying on CI.
 - CI includes C++ model tests, CLI smoke/invalid-input/Monte Carlo/policy-matrix tests, Python launcher and analytics tests, and Python syntax checks.
 - The policy-matrix CLI path is included in CTest. The new paired policy-analysis behavior is covered by Python unit tests.
 
