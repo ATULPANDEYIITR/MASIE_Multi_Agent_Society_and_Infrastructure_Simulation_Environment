@@ -7,12 +7,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Optional, Sequence
 
 ROOT = Path(__file__).resolve().parent
 
 
-def find_executable(build_dir: Path, configuration: str = "Release") -> Path | None:
+def find_executable(build_dir: Path, configuration: str = "Release") -> Optional[Path]:
     """Find the simulator binary across single- and multi-configuration generators."""
     names = ("masie.exe", "masie") if sys.platform == "win32" else ("masie", "masie.exe")
     candidates = [build_dir / name for name in names]

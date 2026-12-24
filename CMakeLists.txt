@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MASIE VERSION 0.1.0 DESCRIPTION "Multi-Agent Society and Infrastructure Simulation Environment" LANGUAGES CXX)
+project(MASIE VERSION 0.2.0 DESCRIPTION "Multi-Agent Society and Infrastructure Simulation Environment" LANGUAGES CXX)
 
 option(MASIE_BUILD_TESTS "Build the MASIE test suite" ON)
 
@@ -45,4 +45,9 @@ if(MASIE_BUILD_TESTS)
     add_test(NAME masie_cli_smoke COMMAND masie --scenario baseline --ticks 3 --no-csv --quiet)
     add_test(NAME masie_cli_rejects_invalid_ticks COMMAND masie --ticks 0 --no-csv)
     set_tests_properties(masie_cli_rejects_invalid_ticks PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME masie_cli_monte_carlo_policy
+        COMMAND masie --scenario stress --policy combined --ticks 12 --replications 6 --seed 2026 --no-csv --quiet)
+    add_test(NAME masie_cli_rejects_invalid_policy
+        COMMAND masie --scenario stress --policy unknown --no-csv --quiet)
+    set_tests_properties(masie_cli_rejects_invalid_policy PROPERTIES WILL_FAIL TRUE)
 endif()
