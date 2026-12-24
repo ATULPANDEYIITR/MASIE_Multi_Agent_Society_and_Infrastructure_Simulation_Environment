@@ -128,6 +128,14 @@ void test_invalid_inputs_are_rejected() {
         {"invalid-conservation", masie::InterventionType::DemandReduction, "electricity", 1, 3, 1.1});
     expect_throws([&] { masie::Simulation bad(invalid_intervention); }, "invalid intervention intensity is rejected");
 
+    auto invalid_agent_service = masie::ScenarioFactory::create("baseline");
+    invalid_agent_service.agents.front().per_capita_demand.emplace(static_cast<masie::Service>(99), 0.1);
+    expect_throws([&] { masie::Simulation bad(invalid_agent_service); }, "unknown agent service enum values are rejected");
+
+    auto invalid_asset_service = masie::ScenarioFactory::create("baseline");
+    invalid_asset_service.assets.front().service = static_cast<masie::Service>(99);
+    expect_throws([&] { masie::Simulation bad(invalid_asset_service); }, "unknown asset service enum values are rejected");
+
     auto bad_reference = masie::ScenarioFactory::create("baseline");
     bad_reference.assets.front().depends_on.push_back("missing-asset");
     expect_throws([&] { masie::Simulation bad(bad_reference); }, "unknown infrastructure dependencies are rejected");

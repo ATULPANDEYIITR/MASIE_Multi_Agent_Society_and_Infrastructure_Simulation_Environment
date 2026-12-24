@@ -25,6 +25,10 @@ std::size_t index_of(Service service) {
     return static_cast<std::size_t>(service);
 }
 
+bool valid_service(Service service) {
+    return std::find(all_services().begin(), all_services().end(), service) != all_services().end();
+}
+
 void validate_unit_interval(double value, const std::string& field, const std::string& owner) {
     if (!finite(value) || value < 0.0 || value > 1.0) {
         throw std::invalid_argument(owner + ": " + field + " must be between 0 and 1");
@@ -256,6 +260,9 @@ void Simulation::validate_and_index() {
             throw std::invalid_argument("Agent '" + agent.id + "' must define demand for at least one service");
         }
         for (const auto& demand : agent.per_capita_demand) {
+            if (!valid_service(demand.first)) {
+                throw std::invalid_argument("Agent '" + agent.id + "' references an unknown service value");
+            }
             if (!finite(demand.second) || demand.second < 0.0) {
                 throw std::invalid_argument("Agent '" + agent.id + "' has an invalid per-capita demand");
             }
@@ -267,6 +274,9 @@ void Simulation::validate_and_index() {
         const auto& asset = scenario_.assets[i];
         if (asset.id.empty() || !asset_index_.emplace(asset.id, i).second) {
             throw std::invalid_argument("Infrastructure identifiers must be non-empty and unique");
+        }
+        if (!valid_service(asset.service)) {
+            throw std::invalid_argument("Asset '" + asset.id + "' references an unknown service value");
         }
         if (!finite(asset.capacity) || asset.capacity <= 0.0) {
             throw std::invalid_argument("Asset '" + asset.id + "' capacity must be finite and greater than zero");

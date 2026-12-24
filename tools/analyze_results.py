@@ -53,7 +53,7 @@ def summarize(values: list[float]) -> dict[str, float]:
 
 def analyze_file(path: Path) -> list[dict[str, Any]]:
     """Read a MASIE experiment CSV and summarize final observations per replication."""
-    final_rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    final_rows: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     with path.open("r", newline="", encoding="utf-8-sig") as source:
         reader = csv.DictReader(source)
         headers = set(reader.fieldnames or [])
@@ -63,7 +63,7 @@ def analyze_file(path: Path) -> list[dict[str, Any]]:
 
         for line_number, row in enumerate(reader, start=2):
             try:
-                key = (row["scenario"], row["policy"], row["replication"])
+                key = (row["scenario"], row["policy"], row["replication"], row["seed"])
                 tick = int(row["tick"])
                 parsed = {metric: float(row[metric]) for metric in METRICS}
             except (TypeError, ValueError, KeyError) as error:
@@ -76,6 +76,7 @@ def analyze_file(path: Path) -> list[dict[str, Any]]:
                     "scenario": key[0],
                     "policy": key[1],
                     "replication": key[2],
+                    "seed": key[3],
                     "tick": tick,
                     **parsed,
                 }
@@ -84,7 +85,7 @@ def analyze_file(path: Path) -> list[dict[str, Any]]:
         raise ValueError("The experiment CSV has no data rows")
 
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for (scenario, policy, _replication), row in final_rows.items():
+    for (scenario, policy, _replication, _seed), row in final_rows.items():
         grouped[(scenario, policy)].append(row)
 
     output: list[dict[str, Any]] = []

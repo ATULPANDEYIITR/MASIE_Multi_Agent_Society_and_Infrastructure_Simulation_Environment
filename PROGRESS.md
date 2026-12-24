@@ -11,7 +11,8 @@
 - Added CLI Monte Carlo replications, sequential 64-bit seeds, replication-aware CSV exports and final mean/sample-SD/percentile summaries.
 - Added tools/analyze_results.py to calculate final-tick replication distributions using only the Python standard library.
 - Added C++ tests for seeded repeatability, different-seed variation, shock behavior, policy effect and invalid input.
-- Added Python analysis tests for final-tick selection, malformed input and summary CSV generation.
+- Added Python analysis tests for final-tick selection, malformed input, same-number/different-seed isolation and summary CSV generation.
+- Added validation for invalid enum values in agent service demands and infrastructure service assignments; included the required utility header explicitly in the CLI.
 - Updated model version to 0.2.0 and documented stochastic assumptions and policy parameters.
 
 ## Recent commits

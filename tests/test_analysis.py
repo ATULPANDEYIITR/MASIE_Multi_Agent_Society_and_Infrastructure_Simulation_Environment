@@ -1,14 +1,14 @@
 import csv
 import tempfile
 import unittest
-from pathlib import Path
 from io import StringIO
+from pathlib import Path
 
 from tools.analyze_results import METRICS, analyze_file, write_summary
 
 
 class ExperimentAnalysisTests(unittest.TestCase):
-    def test_summarizes_last_tick_per_replication(self):
+    def test_summarizes_last_tick_per_seeded_replication(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "experiment.csv"
             fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
@@ -32,9 +32,28 @@ class ExperimentAnalysisTests(unittest.TestCase):
     def test_rejects_missing_columns(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.csv"
-            path.write_text("tick,service_level\\n1,0.8\\n", encoding="utf-8")
+            path.write_text("tick,service_level\n1,0.8\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 analyze_file(path)
+
+    def test_preserves_replications_with_same_number_but_different_seed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "combined.csv"
+            fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+            rows = [
+                ["stress", "none", 1, 10, 1, 0.2, 0.5, 0.5, 0.2, 0.3, 0.4, 0.5],
+                ["stress", "none", 1, 10, 2, 0.4, 0.5, 0.5, 0.4, 0.3, 0.4, 0.5],
+                ["stress", "none", 1, 20, 1, 0.6, 0.5, 0.5, 0.6, 0.3, 0.4, 0.5],
+                ["stress", "none", 1, 20, 2, 0.8, 0.5, 0.5, 0.8, 0.3, 0.4, 0.5],
+            ]
+            with path.open("w", newline="", encoding="utf-8") as output:
+                writer = csv.writer(output)
+                writer.writerow(fields)
+                writer.writerows(rows)
+            result = analyze_file(path)
+            service = next(row for row in result if row["metric"] == "service_level")
+            self.assertEqual(service["replications"], 2)
+            self.assertAlmostEqual(service["mean"], 0.6)
 
     def test_writes_a_csv_summary(self):
         stream = StringIO()
