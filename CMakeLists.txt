@@ -1,12 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MASIE VERSION 1.0.0 DESCRIPTION "Multi-Agent Society and Infrastructure Simulation Environment" LANGUAGES CXX)
+project(MASIE VERSION 0.1.0 DESCRIPTION "Multi-Agent Society and Infrastructure Simulation Environment" LANGUAGES CXX)
 
 option(MASIE_BUILD_TESTS "Build the MASIE test suite" ON)
 
-add_library(masie_core
-    src/simulation.cpp
-)
+add_library(masie_core src/simulation.cpp)
 add_library(MASIE::core ALIAS masie_core)
 target_include_directories(masie_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

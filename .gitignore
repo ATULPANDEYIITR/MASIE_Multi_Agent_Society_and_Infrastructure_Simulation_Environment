@@ -1,31 +1,43 @@
-# Operating system
-.DS_Store
-Thumbs.db
+# Build output
+/build/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/Testing/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
 
-# IDE
+# Simulation output
+/results/
+masie-results.csv
+*.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and operating systems
 .vscode/
 .idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
 
 # Logs
 *.log
-
-# Environment files
-.env
-.env.*
-
-# C/C++
-build/
-cmake-build-*/
-*.o
-*.obj
-*.exe
-*.dll
-*.so
-*.a
-*.out
-
-# CMake
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
