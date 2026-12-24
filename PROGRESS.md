@@ -26,14 +26,15 @@
 - afc3d13: fix: validate service enums and preserve seed-level analytics
 - cadc784: feat: add matched-seed resilience policy matrix experiments
 - b61c6d5: fix: repair policy matrix CLI summary declaration
-- [paired policy statistics update follows in this commit]
+- f93b836: feat: calculate paired policy effects from matched Monte Carlo runs
+- final progress-record commit follows this update
 
 ## Validation status
 
 - Previous release baseline: local clean Release build, 3/3 CTest, 3/3 Python launcher tests, syntax checks, scenario runs and installation check were reported passing.
-- Advanced CI run for commit 8423cac: queued at initial lookup; verify final job state before reporting.
-- The advanced-model changes are pushed to main; current CI must confirm all platform-specific compile/test behavior.
-- The policy-matrix CLI path is included in CTest and awaits the next GitHub Actions matrix.
+- CI run 51502814129 for commit f93b836 was queued at the last check; Ubuntu, Windows and macOS jobs had not started. Overall CI is pending, not green.
+- CI includes C++ model tests, CLI smoke/invalid-input/Monte Carlo/policy-matrix tests, Python launcher and analytics tests, and Python syntax checks.
+- The policy-matrix CLI path is included in CTest. The new paired policy-analysis behavior is covered by Python unit tests.
 
 ## Known environment limitations
 
@@ -44,6 +45,5 @@
 
 ## Next steps
 
-- Verify the new CI matrix on Linux, Windows and macOS and fix any failures.
-- Run the Python analysis test, CLI Monte Carlo test and policy-matrix CTest in CI.
+- Verify the latest CI matrix on Linux, Windows and macOS and fix any failures.
 - Create a release tag only after all checks pass and only if a supported tag operation is available.
