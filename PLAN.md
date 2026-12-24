@@ -12,7 +12,8 @@
 - [x] Provide a cross-platform launcher, CMake presets and CI on Linux, macOS and Windows.
 - [x] Complete README, architecture, model assumptions, changelog, environment example and ignore rules.
 - [x] Build from a clean directory and run all local tests.
-- [ ] Verify committed files and CI status on GitHub; create a release tag only if all checks pass and tag operations are available.
+- [x] Verify the committed GitHub tree, commit sequence and backup branch.
+- [ ] Confirm all CI matrix jobs pass; create a release tag only if checks pass and a tag operation is available.
 
 ## Prioritized milestones
 
