@@ -11,6 +11,8 @@ All notable changes to MASIE are documented here.
 - Monte Carlo CLI controls for up to 1000 replications and 64-bit base seeds.
 - Final-run means, sample standard deviations and 5th/50th/95th percentile summaries.
 - Replication-aware CSV export with scenario, policy and seed provenance.
+- All-policy matrix execution using matched random seeds across intervention presets.
+- Paired policy-minus-control effect summaries using common seed/replication identifiers.
 - Python standard-library utility for final-tick experiment analysis.
 - Expanded C++ and Python tests for stochastic repeatability, policy effects and experiment statistics.
 

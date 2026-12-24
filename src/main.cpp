@@ -39,7 +39,7 @@ struct PolicyExperiment {
     std::vector<RunResult> runs;
 };
 
-struct SummaryStats {
+struct SummaryStats {}
     double mean = 0.0;
     double standard_deviation = 0.0;
     double p05 = 0.0;

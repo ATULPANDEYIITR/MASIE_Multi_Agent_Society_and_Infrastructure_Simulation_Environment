@@ -14,6 +14,7 @@
 - Added Python analysis tests for final-tick selection, malformed input, same-number/different-seed isolation and summary CSV generation.
 - Added validation for invalid enum values in agent service demands and infrastructure service assignments; included the required utility header explicitly in the CLI.
 - Added a policy-matrix mode (`--policy all`) that runs all four built-in policies with the same replication seed sequence and writes one comparison CSV.
+- Extended the experiment analyzer with paired policy-minus-`none` deltas using matching scenario/replication/seed identifiers, including paired means, sample SDs and percentile ranges.
 - Updated model version to 0.2.0 and documented stochastic assumptions and policy parameters.
 
 ## Recent commits
@@ -21,6 +22,11 @@
 - 41fafeff: feat: add stochastic infrastructure risk and resilience interventions
 - 8423cac: feat: add seeded Monte Carlo experiments and policy evaluation
 - 30f80f6: feat: add experiment analysis and Monte Carlo CLI checks
+- 2e9a9c2: docs: document Monte Carlo experiments and resilience policies
+- afc3d13: fix: validate service enums and preserve seed-level analytics
+- cadc784: feat: add matched-seed resilience policy matrix experiments
+- b61c6d5: fix: repair policy matrix CLI summary declaration
+- [paired policy statistics update follows in this commit]
 
 ## Validation status
 

@@ -85,13 +85,23 @@ def analyze_file(path: Path) -> list[dict[str, Any]]:
         raise ValueError("The experiment CSV has no data rows")
 
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for (scenario, policy, _replication, _seed), row in final_rows.items():
+    control_rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for (scenario, policy, replication, seed), row in final_rows.items():
         grouped[(scenario, policy)].append(row)
+        if policy == "none":
+            control_rows[(scenario, replication, seed)] = row
 
     output: list[dict[str, Any]] = []
     for (scenario, policy), rows in sorted(grouped.items()):
         for metric in METRICS:
             stats = summarize([row[metric] for row in rows])
+            paired_differences = [
+                row[metric] - control_rows[(scenario, row["replication"], row["seed"])][metric]
+                for row in rows
+                if policy != "none"
+                and (scenario, row["replication"], row["seed"]) in control_rows
+            ]
+            paired_stats = summarize(paired_differences) if paired_differences else {}
             output.append(
                 {
                     "scenario": scenario,
@@ -99,13 +109,24 @@ def analyze_file(path: Path) -> list[dict[str, Any]]:
                     "replications": len(rows),
                     "metric": metric,
                     **stats,
+                    "paired_comparisons": len(paired_differences),
+                    "delta_vs_none_mean": paired_stats.get("mean"),
+                    "delta_vs_none_sample_sd": paired_stats.get("sample_sd"),
+                    "delta_vs_none_p05": paired_stats.get("p05"),
+                    "delta_vs_none_median": paired_stats.get("median"),
+                    "delta_vs_none_p95": paired_stats.get("p95"),
                 }
             )
     return output
 
 
 def write_summary(rows: list[dict[str, Any]], destination: TextIO) -> None:
-    fields = ("scenario", "policy", "replications", "metric", "mean", "sample_sd", "p05", "median", "p95")
+    fields = (
+        "scenario", "policy", "replications", "metric", "mean", "sample_sd",
+        "p05", "median", "p95", "paired_comparisons", "delta_vs_none_mean",
+        "delta_vs_none_sample_sd", "delta_vs_none_p05", "delta_vs_none_median",
+        "delta_vs_none_p95",
+    )
     writer = csv.DictWriter(destination, fieldnames=fields)
     writer.writeheader()
     writer.writerows(rows)

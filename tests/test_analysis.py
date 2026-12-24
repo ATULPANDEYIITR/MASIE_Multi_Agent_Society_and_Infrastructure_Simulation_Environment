@@ -55,6 +55,34 @@ class ExperimentAnalysisTests(unittest.TestCase):
             self.assertEqual(service["replications"], 2)
             self.assertAlmostEqual(service["mean"], 0.6)
 
+    def test_computes_paired_policy_effects_against_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy-matrix.csv"
+            fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+            rows = []
+            values = [
+                ("none", 10, 0.50),
+                ("none", 11, 0.40),
+                ("conservation", 10, 0.70),
+                ("conservation", 11, 0.50),
+            ]
+            for policy, seed, service_level in values:
+                metrics = [service_level, 0.6, 0.7, service_level, 0.5, 0.8, 0.9]
+                rows.append(["stress", policy, 1, seed, 4, *metrics])
+            with path.open("w", newline="", encoding="utf-8") as output:
+                writer = csv.writer(output)
+                writer.writerow(fields)
+                writer.writerows(rows)
+
+            result = analyze_file(path)
+            conservation = next(
+                row for row in result
+                if row["policy"] == "conservation" and row["metric"] == "service_level"
+            )
+            self.assertEqual(conservation["paired_comparisons"], 2)
+            self.assertAlmostEqual(conservation["delta_vs_none_mean"], 0.15)
+            self.assertAlmostEqual(conservation["delta_vs_none_sample_sd"], 0.0707106781, places=8)
+
     def test_writes_a_csv_summary(self):
         stream = StringIO()
         rows = [{
@@ -64,6 +92,7 @@ class ExperimentAnalysisTests(unittest.TestCase):
         }]
         write_summary(rows, stream)
         self.assertIn("scenario,policy,replications,metric", stream.getvalue())
+        self.assertIn("delta_vs_none_mean", stream.getvalue())
         self.assertIn("baseline,none,1,service_level", stream.getvalue())
 
 

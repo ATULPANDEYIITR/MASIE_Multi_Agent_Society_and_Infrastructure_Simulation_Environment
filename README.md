@@ -83,7 +83,7 @@ Policy effects are illustrative what-if assumptions, not empirically established
 
     python tools/analyze_results.py results/stress-combined.csv --output results/stress-summary.csv
 
-The analysis utility selects the final available tick for each replication and produces mean, sample standard deviation, 5th percentile, median and 95th percentile for each system metric.
+The analysis utility selects the final available tick for each seed/replication and produces mean, sample standard deviation, 5th percentile, median and 95th percentile for each system metric. For policy-matrix files, it also calculates paired policy-minus-control deltas against the `none` policy for matching seeds.
 
 ### Install the native executable and development library
 
@@ -141,7 +141,7 @@ Monte Carlo runs are limited to 1000 replications and 10000 ticks per replicatio
     python -m unittest discover -s tests -p "test_*.py" -v
     python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
 
-The suite covers model bounds, dependency validation, seeded stochastic repeatability, policy effects, shock response, CLI Monte Carlo execution, CSV-analysis statistics and Python binary discovery. GitHub Actions runs on Linux, macOS and Windows.
+The suite covers model bounds, dependency validation, seeded stochastic repeatability, policy effects, shock response, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, CSV statistics and Python binary discovery. GitHub Actions runs on Linux, macOS and Windows.
 
 ## Repository layout
 

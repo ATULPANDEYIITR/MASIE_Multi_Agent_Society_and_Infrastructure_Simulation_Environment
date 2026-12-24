@@ -10,6 +10,8 @@
 - [x] Add seeded stochastic infrastructure failures with reproducible runs.
 - [x] Add conservation, microgrid capacity and recovery interventions.
 - [x] Add bounded Monte Carlo replications and final distribution summaries.
+- [x] Add an all-policy experiment matrix using matched replication seeds.
+- [x] Add paired policy-effect statistics against the no-intervention control.
 - [x] Add Python standard-library analysis of replication output.
 - [x] Add C++ and Python tests for model behavior, determinism, policy effects and analysis output.
 - [x] Provide a Python launcher, CMake presets, installation rules and cross-platform CI.

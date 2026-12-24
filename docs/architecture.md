@@ -11,8 +11,8 @@ MASIE is a seeded, discrete-time agent-based experiment environment with a C++17
 5. Active interventions modify service demand, capacity or recovery rates.
 6. A weighted max-min allocator distributes each service across agent groups without exceeding group demand or available capacity.
 7. Population-weighted wellbeing and trust indicators are updated and a TickMetric snapshot is recorded.
-8. The experiment runner executes consecutive seeds, aggregates the final tick and exports a replication-aware CSV file.
-9. The Python analysis utility selects the final tick per replication and calculates descriptive distribution statistics.
+8. The experiment runner executes consecutive seeds for each selected policy, enabling matched-seed policy comparisons, aggregates the final tick and exports a policy-labelled CSV file.
+9. The Python analysis utility selects the final tick per seed/replication and calculates descriptive distributions plus paired policy deltas against the no-intervention control when matched runs are present.
 
 ## Core modules
 
@@ -52,6 +52,8 @@ For each service, each agent group's demand is population multiplied by per-capi
 ## Monte Carlo experiments
 
 The random engine is initialized with an explicit 64-bit seed. Each call to run resets agent and asset state and reseeds the engine. Identical scenario definitions, model versions, seeds and compatible runtime implementations reproduce the same trajectories. The CLI runs consecutive seeds from the supplied base seed and reports final-tick mean, sample standard deviation and interpolated 5th, 50th and 95th percentiles.
+
+When a policy-matrix CSV contains the no-intervention policy and matching replication/seed identifiers, the analyzer calculates paired differences for each metric (policy minus none). This uses the common seed sequence as a matched experiment design. Missing control matches are excluded from the paired comparison count.
 
 The uncertainty summary is descriptive. It is not a calibrated statistical confidence interval for a real population or infrastructure system.
 
