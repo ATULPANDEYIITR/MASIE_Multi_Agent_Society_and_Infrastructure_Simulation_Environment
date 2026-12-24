@@ -33,7 +33,13 @@ struct RunResult {
     std::vector<masie::TickMetric> metrics;
 };
 
-struct SummaryStats {
+struct PolicyExperiment {
+    std::string policy;
+    masie::Scenario scenario;
+    std::vector<RunResult> runs;
+};
+
+struct SummaryStats {}
     double mean = 0.0;
     double standard_deviation = 0.0;
     double p05 = 0.0;
@@ -47,7 +53,7 @@ void print_help() {
         << "Usage: masie [options]\n\n"
         << "Options:\n"
         << "  --scenario NAME      baseline | growth | stress | recovery (default: baseline)\n"
-        << "  --policy NAME        none | conservation | microgrid | combined (default: none)\n"
+        << "  --policy NAME        none | conservation | microgrid | combined | all (default: none)\n"
         << "  --ticks N            Number of simulation ticks, 1..10000 (default: 30)\n"
         << "  --replications N     Monte Carlo runs, 1..1000 (default: 1)\n"
         << "  --seed N             Base random seed for reproducible runs (default: 42)\n"
@@ -58,6 +64,7 @@ void print_help() {
         << "Examples:\n"
         << "  masie --scenario stress --replications 250 --seed 2026\n"
         << "  masie --scenario stress --policy combined --replications 100 --ticks 40\n"
+        << "  masie --scenario stress --policy all --replications 100 --seed 2026\n"
         << "  masie --scenario recovery --policy microgrid --ticks 30 --no-csv\n";
 }
 
@@ -186,9 +193,8 @@ SummaryStats summarize(std::vector<double> values) {
 }
 
 void write_csv(const std::filesystem::path& path,
-               const std::vector<RunResult>& runs,
-               const std::string& scenario,
-               const std::string& policy) {
+               const std::vector<PolicyExperiment>& experiments,
+               const std::string& scenario) {
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path());
     }
@@ -199,15 +205,18 @@ void write_csv(const std::filesystem::path& path,
     output << "scenario,policy,replication,seed,tick,average_wellbeing,average_trust,service_level,"
            << "total_demand,total_served,electricity_level,water_level,mobility_level,healthcare_level\n";
     output << std::fixed << std::setprecision(6);
-    for (std::size_t i = 0; i < runs.size(); ++i) {
-        for (const auto& metric : runs[i].metrics) {
-            output << scenario << ',' << policy << ',' << (i + 1) << ',' << runs[i].seed << ','
-                   << metric.tick << ',' << metric.average_wellbeing << ',' << metric.average_trust << ','
-                   << metric.service_level << ',' << metric.total_demand << ',' << metric.total_served;
-            for (const auto level : metric.service_levels) {
-                output << ',' << level;
+    for (const auto& experiment : experiments) {
+        for (std::size_t i = 0; i < experiment.runs.size(); ++i) {
+            for (const auto& metric : experiment.runs[i].metrics) {
+                output << scenario << ',' << experiment.policy << ',' << (i + 1) << ','
+                       << experiment.runs[i].seed << ',' << metric.tick << ','
+                       << metric.average_wellbeing << ',' << metric.average_trust << ','
+                       << metric.service_level << ',' << metric.total_demand << ',' << metric.total_served;
+                for (const auto level : metric.service_levels) {
+                    output << ',' << level;
+                }
+                output << '\n';
             }
-            output << '\n';
         }
     }
     if (!output.good()) {
@@ -217,7 +226,8 @@ void write_csv(const std::filesystem::path& path,
 
 void print_summary(const masie::Scenario& scenario,
                    const std::vector<RunResult>& runs,
-                   const Options& options) {
+                   const Options& options,
+                   const std::string& policy) {
     std::vector<double> service_levels;
     std::vector<double> wellbeing;
     std::vector<double> trust;
@@ -239,7 +249,7 @@ void print_summary(const masie::Scenario& scenario,
               << "------------------------------------------------------------\n"
               << "Scenario          : " << scenario.name << "\n"
               << "Description       : " << scenario.description << "\n"
-              << "Policy            : " << options.policy << "\n"
+              << "Policy            : " << policy << "\n"
               << "Ticks / run       : " << runs.front().metrics.size() << "\n"
               << "Monte Carlo runs  : " << runs.size() << "\n"
               << "Seed range        : " << runs.front().seed << " .. " << runs.back().seed << "\n"
@@ -270,26 +280,39 @@ void print_summary(const masie::Scenario& scenario,
 int main(int argc, char* argv[]) {
     try {
         const auto options = parse_options(argc, argv);
-        auto scenario = masie::ScenarioFactory::create(options.scenario);
-        scenario = masie::ScenarioFactory::with_policy(std::move(scenario), options.policy);
+        const auto base_scenario = masie::ScenarioFactory::create(options.scenario);
+        const std::vector<std::string> policies = options.policy == "all"
+            ? std::vector<std::string>{"none", "conservation", "microgrid", "combined"}
+            : std::vector<std::string>{options.policy};
+
         if (!options.quiet) {
             std::cout << "MASIE | Multi-Agent Society and Infrastructure Simulation Environment\n"
-                      << "Scenario: " << scenario.name << " | Policy: " << options.policy
-                      << " | Replications: " << options.replications << "\n";
+                      << "Scenario: " << base_scenario.name << " | Policy selection: " << options.policy
+                      << " | Replications per policy: " << options.replications << "\n"
+                      << "Matched seed sequence: " << options.seed << " .. "
+                      << options.seed + static_cast<std::uint64_t>(options.replications - 1) << "\n";
         }
 
-        std::vector<RunResult> runs;
-        runs.reserve(options.replications);
-        for (std::size_t replication = 0; replication < options.replications; ++replication) {
-            const auto seed = options.seed + static_cast<std::uint64_t>(replication);
-            masie::Simulation simulation(scenario, seed);
-            runs.push_back({seed, simulation.run(options.ticks)});
+        std::vector<PolicyExperiment> experiments;
+        experiments.reserve(policies.size());
+        for (const auto& policy : policies) {
+            auto scenario = masie::ScenarioFactory::with_policy(base_scenario, policy);
+            PolicyExperiment experiment{policy, scenario, {}};
+            experiment.runs.reserve(options.replications);
+            for (std::size_t replication = 0; replication < options.replications; ++replication) {
+                const auto seed = options.seed + static_cast<std::uint64_t>(replication);
+                masie::Simulation simulation(scenario, seed);
+                experiment.runs.push_back({seed, simulation.run(options.ticks)});
+            }
+            experiments.push_back(std::move(experiment));
         }
 
         if (options.write_csv) {
-            write_csv(options.output, runs, scenario.name, options.policy);
+            write_csv(options.output, experiments, base_scenario.name);
         }
-        print_summary(scenario, runs, options);
+        for (const auto& experiment : experiments) {
+            print_summary(experiment.scenario, experiment.runs, options, experiment.policy);
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "MASIE error: " << error.what() << '\n';

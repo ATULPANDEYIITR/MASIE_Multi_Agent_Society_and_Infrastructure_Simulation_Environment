@@ -50,4 +50,6 @@ if(MASIE_BUILD_TESTS)
     add_test(NAME masie_cli_rejects_invalid_policy
         COMMAND masie --scenario stress --policy unknown --no-csv --quiet)
     set_tests_properties(masie_cli_rejects_invalid_policy PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME masie_cli_policy_matrix
+        COMMAND masie --scenario stress --policy all --ticks 8 --replications 2 --seed 2026 --no-csv --quiet)
 endif()

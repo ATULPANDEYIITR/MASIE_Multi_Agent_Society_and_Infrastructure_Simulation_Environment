@@ -13,6 +13,7 @@
 - Added C++ tests for seeded repeatability, different-seed variation, shock behavior, policy effect and invalid input.
 - Added Python analysis tests for final-tick selection, malformed input, same-number/different-seed isolation and summary CSV generation.
 - Added validation for invalid enum values in agent service demands and infrastructure service assignments; included the required utility header explicitly in the CLI.
+- Added a policy-matrix mode (`--policy all`) that runs all four built-in policies with the same replication seed sequence and writes one comparison CSV.
 - Updated model version to 0.2.0 and documented stochastic assumptions and policy parameters.
 
 ## Recent commits
@@ -26,6 +27,7 @@
 - Previous release baseline: local clean Release build, 3/3 CTest, 3/3 Python launcher tests, syntax checks, scenario runs and installation check were reported passing.
 - Advanced CI run for commit 8423cac: queued at initial lookup; verify final job state before reporting.
 - The advanced-model changes are pushed to main; current CI must confirm all platform-specific compile/test behavior.
+- The policy-matrix CLI path is included in CTest and awaits the next GitHub Actions matrix.
 
 ## Known environment limitations
 
@@ -37,5 +39,5 @@
 ## Next steps
 
 - Verify the new CI matrix on Linux, Windows and macOS and fix any failures.
-- Run the Python analysis test and CLI Monte Carlo test in CI.
+- Run the Python analysis test, CLI Monte Carlo test and policy-matrix CTest in CI.
 - Create a release tag only after all checks pass and only if a supported tag operation is available.

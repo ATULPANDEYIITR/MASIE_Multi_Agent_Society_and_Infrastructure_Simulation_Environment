@@ -63,6 +63,10 @@ To use a custom build directory:
 
     python main.py --scenario stress --policy combined --ticks 40 --replications 250 --seed 2026 --output results/stress-combined.csv
 
+Run all built-in policies with the same seed sequence:
+
+    python main.py --scenario stress --policy all --ticks 40 --replications 250 --seed 2026 --output results/stress-policy-matrix.csv
+
 Available policies:
 
 | Policy | Effect |
@@ -71,6 +75,7 @@ Available policies:
 | conservation | Reduces electricity demand by 12% and water demand by 8% during the intervention window. |
 | microgrid | Boosts modeled solar and water-reserve capacity and accelerates grid recovery. |
 | combined | Applies both conservation and microgrid interventions. |
+| all | Runs all four policies in one CSV experiment using identical replication seed sequences. |
 
 Policy effects are illustrative what-if assumptions, not empirically established intervention impacts.
 
@@ -97,7 +102,7 @@ A debug preset is also available. Ninja must be installed to use presets; direct
     masie [options]
 
     --scenario NAME      baseline | growth | stress | recovery (default: baseline)
-    --policy NAME        none | conservation | microgrid | combined (default: none)
+    --policy NAME        none | conservation | microgrid | combined | all (default: none)
     --ticks N            Number of ticks, 1..10000 (default: 30)
     --replications N     Monte Carlo runs, 1..1000 (default: 1)
     --seed N             Base unsigned 64-bit random seed (default: 42)
@@ -106,7 +111,7 @@ A debug preset is also available. Ninja must be installed to use presets; direct
     --quiet              Print only the final summary
     --help               Show command help
 
-The seed for replication i is the base seed plus i - 1. MASIE validates the seed range to prevent overflow. The default output is results/masie-results.csv; each row is identified by scenario, policy, replication, seed and tick.
+The seed for replication i is the base seed plus i - 1. MASIE validates the seed range to prevent overflow. The default output is results/masie-results.csv; each row is identified by scenario, policy, replication, seed and tick. Policy-matrix mode runs the four policies against the same base scenario and matched seed sequence, helping isolate policy differences from changes in random draws.
 
 ## Understanding the output
 
