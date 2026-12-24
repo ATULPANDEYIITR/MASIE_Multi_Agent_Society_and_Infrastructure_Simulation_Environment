@@ -1,39 +1,60 @@
 # Architecture
 
-MASIE is a deterministic, discrete-time agent-based simulation with a small C++17 core and a Python build launcher. It uses only the C++ standard library and CMake; no network service or external runtime package is required.
+MASIE is a seeded, discrete-time agent-based experiment environment with a C++17 simulation core and Python analysis tools. It uses the C++ and Python standard libraries plus CMake. No network service or external runtime package is required.
 
 ## Runtime flow
 
-1. The CLI validates scenario, tick count and output options.
-2. ScenarioFactory creates one of the versioned built-in scenario definitions.
-3. Simulation validates agent groups, infrastructure assets, shock targets and the infrastructure dependency graph.
-4. Each tick recovers asset health, applies active shocks, resolves dependency-adjusted service capacity and computes demand.
-5. A weighted max-min allocator distributes each service to agent groups without exceeding group demand or available capacity.
-6. Population-weighted wellbeing and trust indicators are updated and a TickMetric snapshot is recorded.
-7. The CLI prints a final summary and optionally writes the full time series to CSV.
+1. The CLI validates scenario, policy, tick count, replication count, seed and output options.
+2. ScenarioFactory creates the selected built-in scenario and adds the requested validated interventions.
+3. Simulation validates agent groups, asset risks, shocks, interventions and the infrastructure dependency graph.
+4. Each tick applies asset recovery, scheduled shocks and seeded random failures, then resolves dependency-adjusted service capacity.
+5. Active interventions modify service demand, capacity or recovery rates.
+6. A weighted max-min allocator distributes each service across agent groups without exceeding group demand or available capacity.
+7. Population-weighted wellbeing and trust indicators are updated and a TickMetric snapshot is recorded.
+8. The experiment runner executes consecutive seeds, aggregates the final tick and exports a replication-aware CSV file.
+9. The Python analysis utility selects the final tick per replication and calculates descriptive distribution statistics.
 
 ## Core modules
 
 | Module | Responsibility |
 | --- | --- |
-| include/masie/simulation.hpp | Public model types and simulation interface |
-| src/simulation.cpp | Validation, scenario definitions, dependency resolution, shocks, allocation and metric updates |
-| src/main.cpp | CLI parsing, report generation and user-facing errors |
+| include/masie/simulation.hpp | Public model types, shocks, interventions and simulation interface |
+| src/simulation.cpp | Scenario definitions, validation, stochastic failure, dependency resolution, interventions, allocation and metric updates |
+| src/main.cpp | CLI parsing, Monte Carlo orchestration, uncertainty summaries and CSV generation |
 | main.py | Cross-platform CMake build-and-run wrapper |
-| tests/ | C++ model tests and Python launcher tests |
+| tools/analyze_results.py | Standard-library experiment CSV analysis |
+| tests/ | C++ model, Python launcher and analysis tests |
 
 ## Dependency model
 
-Infrastructure assets may depend on other assets. The constructor validates every dependency and computes a topological order. Cycles and unresolved references fail fast. An asset's usable capacity is its nameplate capacity multiplied by health, reliability, the product of its dependency factors and any active outage factor.
+Infrastructure assets may depend on other assets. The constructor validates every dependency and computes a topological order. Cycles and unresolved references fail fast. An asset's usable capacity is its nameplate capacity multiplied by health, reliability, the product of its dependency factors and any active outage factor, then adjusted by active capacity-boost interventions.
+
+## Stochastic failure model
+
+Each asset has a per-tick failure probability and a failure severity. Each tick, a Bernoulli event is sampled using the simulation's std::mt19937_64 engine. On failure, health is multiplied by one minus the severity adjusted by resilience. Asset recovery is applied before new scheduled shock damage and stochastic failure for that tick.
+
+The stress scenario defines illustrative failure probabilities for its grid, water-treatment and mobility assets. Those values are visible in the scenario factory rather than hidden in a calibration layer.
+
+## Intervention model
+
+A scenario can contain time-bounded actions:
+
+- DemandReduction applies a multiplicative demand reduction to one service.
+- CapacityBoost increases one asset's available capacity without changing its nameplate value.
+- RecoveryBoost temporarily multiplies an asset's recovery rate.
+
+The built-in policy presets are none, conservation, microgrid and combined. All intervention identifiers, targets, tick windows and intensities are validated before a run.
 
 ## Allocation model
 
-For each service, each agent group's demand is population multiplied by per-capita demand and any active demand-surge multiplier. Allocation weights combine priority, vulnerability and resilience. Weighted max-min allocation fills small requests first and redistributes remaining capacity, so no group receives more than its demand and total allocation cannot exceed service capacity.
+For each service, each agent group's demand is population multiplied by per-capita demand and the active shock/intervention demand multiplier. Allocation weights combine priority, vulnerability and resilience. Weighted max-min allocation fills smaller requests first and redistributes remaining capacity, so no group receives more than its demand and total allocation cannot exceed service capacity.
 
-## Determinism and state
+## Monte Carlo experiments
 
-The model contains no random sampling or wall-clock inputs. Identical scenario definitions and tick counts produce identical time series. Each call to run resets agent and asset state to the scenario's initial values.
+The random engine is initialized with an explicit 64-bit seed. Each call to run resets agent and asset state and reseeds the engine. Identical scenario definitions, model versions, seeds and compatible runtime implementations reproduce the same trajectories. The CLI runs consecutive seeds from the supplied base seed and reports final-tick mean, sample standard deviation and interpolated 5th, 50th and 95th percentiles.
+
+The uncertainty summary is descriptive. It is not a calibrated statistical confidence interval for a real population or infrastructure system.
 
 ## Extension points
 
-New scenarios should be added to ScenarioFactory with explicit model assumptions and tests. New services require updating the Service enum, service_count, all_services, serialization and tests together. New shock types must be validated before being applied in the tick loop.
+Add scenarios in ScenarioFactory with explicit assumptions and tests. Compose new policy presets from validated intervention records. New services require updating Service, service_count, all_services, serialization and tests together. New shock and intervention types must be validated before use in the tick loop.

@@ -36,11 +36,11 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Run C++ tests
+      - name: Run C++ and CLI tests
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Run Python launcher tests
+      - name: Run Python launcher and analytics tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Check Python syntax
-        run: python -m py_compile main.py tests/test_launcher.py
+        run: python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
