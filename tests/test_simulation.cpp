@@ -64,6 +64,40 @@ void test_deterministic_and_repeatable_runs() {
            "running the same simulation instance resets to the original scenario state");
 }
 
+void test_seeded_stochastic_failures_are_reproducible() {
+    auto risky = masie::ScenarioFactory::create("baseline");
+    risky.assets.front().failure_probability = 0.35;
+    risky.assets.front().failure_severity = 0.75;
+
+    masie::Simulation same_seed_a(risky, 12345);
+    masie::Simulation same_seed_b(risky, 12345);
+    masie::Simulation different_seed(risky, 98765);
+    const auto a = same_seed_a.run(100);
+    const auto b = same_seed_b.run(100);
+    const auto c = different_seed.run(100);
+
+    bool different = false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        expect(std::abs(a[i].service_level - b[i].service_level) < 1e-12,
+               "identical seeds reproduce stochastic outcomes");
+        different = different || std::abs(a[i].service_level - c[i].service_level) > 1e-9;
+    }
+    expect(different, "different seeds generate different stochastic trajectories");
+}
+
+void test_policy_interventions_improve_disrupted_electricity_service() {
+    const auto stress = masie::ScenarioFactory::create("stress");
+    const auto mitigated = masie::ScenarioFactory::with_policy(stress, "combined");
+    masie::Simulation unmitigated_run(stress, 77);
+    masie::Simulation mitigated_run(mitigated, 77);
+    const auto unmitigated = unmitigated_run.run(10);
+    const auto intervention = mitigated_run.run(10);
+    expect(intervention[7].service_levels[0] > unmitigated[7].service_levels[0],
+           "combined conservation and microgrid policy improves electricity availability during disruption");
+    expect_throws([&] { (void)masie::ScenarioFactory::with_policy(stress, "invalid"); },
+                  "unknown policies are rejected");
+}
+
 void test_shock_reduces_service_availability() {
     masie::Simulation baseline(masie::ScenarioFactory::create("baseline"));
     masie::Simulation stress(masie::ScenarioFactory::create("stress"));
@@ -84,6 +118,15 @@ void test_invalid_inputs_are_rejected() {
     auto invalid = masie::ScenarioFactory::create("baseline");
     invalid.agents.front().population = -1.0;
     expect_throws([&] { masie::Simulation bad(invalid); }, "negative population is rejected");
+
+    auto invalid_risk = masie::ScenarioFactory::create("baseline");
+    invalid_risk.assets.front().failure_probability = 1.1;
+    expect_throws([&] { masie::Simulation bad(invalid_risk); }, "failure probabilities above one are rejected");
+
+    auto invalid_intervention = masie::ScenarioFactory::create("baseline");
+    invalid_intervention.interventions.push_back(
+        {"invalid-conservation", masie::InterventionType::DemandReduction, "electricity", 1, 3, 1.1});
+    expect_throws([&] { masie::Simulation bad(invalid_intervention); }, "invalid intervention intensity is rejected");
 
     auto bad_reference = masie::ScenarioFactory::create("baseline");
     bad_reference.assets.front().depends_on.push_back("missing-asset");
@@ -108,6 +151,8 @@ int main() {
         {"baseline shape and bounds", test_baseline_shape_and_bounds},
         {"deterministic and repeatable runs", test_deterministic_and_repeatable_runs},
         {"shock response", test_shock_reduces_service_availability},
+        {"seeded stochastic failures", test_seeded_stochastic_failures_are_reproducible},
+        {"policy interventions", test_policy_interventions_improve_disrupted_electricity_service},
         {"input validation", test_invalid_inputs_are_rejected},
         {"scenario catalog", test_scenario_catalog_and_service_parser}
     };
