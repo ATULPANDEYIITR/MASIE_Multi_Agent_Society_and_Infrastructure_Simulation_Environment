@@ -1,0 +1,135 @@
+#include "masie/simulation.hpp"
+
+#include <cmath>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void expect(bool condition, const std::string& message) {
+    if (!condition) {
+        ++failures;
+        std::cerr << "[FAIL] " << message << '\n';
+    }
+}
+
+template <typename Function>
+void expect_throws(Function function, const std::string& message) {
+    try {
+        function();
+        expect(false, message);
+    } catch (const std::invalid_argument&) {
+        expect(true, message);
+    } catch (const std::exception& error) {
+        expect(false, message + " (unexpected exception: " + error.what() + ")");
+    }
+}
+
+void test_baseline_shape_and_bounds() {
+    masie::Simulation simulation(masie::ScenarioFactory::create("baseline"));
+    const auto metrics = simulation.run(12);
+    expect(metrics.size() == 12, "simulation returns one metric per tick");
+    for (const auto& metric : metrics) {
+        expect(metric.tick >= 1 && metric.tick <= 12, "tick indices are 1-based");
+        expect(metric.total_demand >= 0.0, "total demand is non-negative");
+        expect(metric.total_served >= 0.0, "total served is non-negative");
+        expect(metric.total_served <= metric.total_demand + 1e-6, "served demand never exceeds demand");
+        expect(metric.service_level >= 0.0 && metric.service_level <= 1.0, "overall service level stays bounded");
+        expect(metric.average_wellbeing >= 0.0 && metric.average_wellbeing <= 1.0, "wellbeing stays bounded");
+        expect(metric.average_trust >= 0.0 && metric.average_trust <= 1.0, "trust stays bounded");
+        for (const auto level : metric.service_levels) {
+            expect(level >= 0.0 && level <= 1.0, "service-specific availability stays bounded");
+        }
+    }
+}
+
+void test_deterministic_and_repeatable_runs() {
+    masie::Simulation first(masie::ScenarioFactory::create("stress"));
+    masie::Simulation second(masie::ScenarioFactory::create("stress"));
+    const auto a = first.run(18);
+    const auto b = second.run(18);
+    expect(a.size() == b.size(), "repeat runs have identical lengths");
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        expect(std::abs(a[i].service_level - b[i].service_level) < 1e-12, "same scenario produces deterministic metrics");
+        expect(std::abs(a[i].average_wellbeing - b[i].average_wellbeing) < 1e-12, "same scenario produces deterministic wellbeing");
+    }
+    const auto repeated = first.run(18);
+    expect(std::abs(a.back().service_level - repeated.back().service_level) < 1e-12,
+           "running the same simulation instance resets to the original scenario state");
+}
+
+void test_shock_reduces_service_availability() {
+    masie::Simulation baseline(masie::ScenarioFactory::create("baseline"));
+    masie::Simulation stress(masie::ScenarioFactory::create("stress"));
+    const auto normal_metrics = baseline.run(10);
+    const auto stress_metrics = stress.run(10);
+    expect(stress_metrics[7].service_level < normal_metrics[7].service_level,
+           "compound infrastructure shocks reduce service availability during disruption");
+    expect(stress_metrics[7].service_levels[0] < normal_metrics[7].service_levels[0],
+           "electricity disruption affects electricity availability");
+}
+
+void test_invalid_inputs_are_rejected() {
+    masie::Simulation simulation(masie::ScenarioFactory::create("baseline"));
+    expect_throws([&] { (void)simulation.run(0); }, "zero ticks are rejected");
+    expect_throws([&] { (void)simulation.run(10001); }, "excessive tick counts are rejected");
+    expect_throws([] { (void)masie::ScenarioFactory::create("unknown"); }, "unknown scenarios are rejected");
+
+    auto invalid = masie::ScenarioFactory::create("baseline");
+    invalid.agents.front().population = -1.0;
+    expect_throws([&] { masie::Simulation bad(invalid); }, "negative population is rejected");
+
+    auto bad_reference = masie::ScenarioFactory::create("baseline");
+    bad_reference.assets.front().depends_on.push_back("missing-asset");
+    expect_throws([&] { masie::Simulation bad(bad_reference); }, "unknown infrastructure dependencies are rejected");
+
+    auto cyclic = masie::ScenarioFactory::create("baseline");
+    cyclic.assets[0].depends_on.push_back("water-treatment");
+    expect_throws([&] { masie::Simulation bad(cyclic); }, "dependency cycles are rejected");
+}
+
+void test_scenario_catalog_and_service_parser() {
+    const auto names = masie::ScenarioFactory::available();
+    expect(names.size() == 4, "four built-in scenarios are available");
+    expect(masie::to_string(masie::service_from_string("water")) == "water", "service names round-trip");
+    expect_throws([] { (void)masie::service_from_string("teleportation"); }, "unknown service names are rejected");
+}
+
+}  // namespace
+
+int main() {
+    const std::vector<std::pair<std::string, std::function<void()>>> tests = {
+        {"baseline shape and bounds", test_baseline_shape_and_bounds},
+        {"deterministic and repeatable runs", test_deterministic_and_repeatable_runs},
+        {"shock response", test_shock_reduces_service_availability},
+        {"input validation", test_invalid_inputs_are_rejected},
+        {"scenario catalog", test_scenario_catalog_and_service_parser}
+    };
+
+    for (const auto& test : tests) {
+        const int failures_before = failures;
+        try {
+            test.second();
+            if (failures == failures_before) {
+                std::cout << "[PASS] " << test.first << '\n';
+            } else {
+                std::cerr << "[FAIL] " << test.first << '\n';
+            }
+        } catch (const std::exception& error) {
+            ++failures;
+            std::cerr << "[FAIL] " << test.first << ": " << error.what() << '\n';
+        }
+    }
+    if (failures != 0) {
+        std::cerr << failures << " assertion(s) failed\n";
+        return 1;
+    }
+    std::cout << "All MASIE tests passed.\n";
+    return 0;
+}
