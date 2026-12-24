@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <random>
 #include <map>
 #include <string>
 #include <vector>
@@ -47,11 +49,28 @@ struct InfrastructureAsset {
     double recovery_rate = 0.05;
     double health = 1.0;
     std::vector<std::string> depends_on;
+    double failure_probability = 0.0;
+    double failure_severity = 0.0;
 };
 
 struct Shock {
     std::string id;
     ShockType type = ShockType::CapacityReduction;
+    std::string target_id;
+    std::size_t start_tick = 1;
+    std::size_t end_tick = 1;
+    double intensity = 0.0;
+};
+
+enum class InterventionType {
+    DemandReduction,
+    CapacityBoost,
+    RecoveryBoost
+};
+
+struct Intervention {
+    std::string id;
+    InterventionType type = InterventionType::DemandReduction;
     std::string target_id;
     std::size_t start_tick = 1;
     std::size_t end_tick = 1;
@@ -64,6 +83,7 @@ struct Scenario {
     std::vector<AgentGroup> agents;
     std::vector<InfrastructureAsset> assets;
     std::vector<Shock> shocks;
+    std::vector<Intervention> interventions;
 };
 
 struct TickMetric {
@@ -79,12 +99,13 @@ struct TickMetric {
 class ScenarioFactory {
 public:
     static Scenario create(const std::string& name);
+    static Scenario with_policy(Scenario scenario, const std::string& policy);
     static std::vector<std::string> available();
 };
 
 class Simulation {
 public:
-    explicit Simulation(Scenario scenario);
+    explicit Simulation(Scenario scenario, std::uint64_t seed = 42);
 
     std::vector<TickMetric> run(std::size_t ticks);
     const std::vector<AgentGroup>& agents() const noexcept;
@@ -101,6 +122,8 @@ private:
     std::vector<InfrastructureAsset> assets_;
     std::vector<std::size_t> asset_order_;
     std::map<std::string, std::size_t> asset_index_;
+    std::uint64_t seed_;
+    std::mt19937_64 random_engine_;
 };
 
 }  // namespace masie

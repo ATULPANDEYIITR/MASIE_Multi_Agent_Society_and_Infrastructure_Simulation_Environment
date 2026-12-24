@@ -166,6 +166,18 @@ Scenario ScenarioFactory::create(const std::string& name) {
             {"water-disruption", ShockType::CapacityReduction, "water-treatment", 7, 13, 0.32},
             {"electricity-demand-surge", ShockType::DemandSurge, "electricity", 6, 10, 0.18}
         };
+        for (auto& asset : scenario.assets) {
+            if (asset.id == "power-grid") {
+                asset.failure_probability = 0.035;
+                asset.failure_severity = 0.32;
+            } else if (asset.id == "water-treatment") {
+                asset.failure_probability = 0.025;
+                asset.failure_severity = 0.28;
+            } else if (asset.id == "mobility-network") {
+                asset.failure_probability = 0.015;
+                asset.failure_severity = 0.22;
+            }
+        }
         return scenario;
     }
     if (name == "recovery") {
@@ -180,7 +192,33 @@ Scenario ScenarioFactory::create(const std::string& name) {
     throw std::invalid_argument("Unknown scenario '" + name + "'. Available scenarios: baseline, growth, stress, recovery");
 }
 
-Simulation::Simulation(Scenario scenario) : scenario_(std::move(scenario)) {
+Scenario ScenarioFactory::with_policy(Scenario scenario, const std::string& policy) {
+    if (policy == "none") {
+        return scenario;
+    }
+    if (policy != "conservation" && policy != "microgrid" && policy != "combined") {
+        throw std::invalid_argument("Unknown policy '" + policy + "'. Available policies: none, conservation, microgrid, combined");
+    }
+
+    if (policy == "conservation" || policy == "combined") {
+        scenario.interventions.push_back(
+            {"electricity-conservation", InterventionType::DemandReduction, "electricity", 5, 13, 0.12});
+        scenario.interventions.push_back(
+            {"water-conservation", InterventionType::DemandReduction, "water", 5, 13, 0.08});
+    }
+    if (policy == "microgrid" || policy == "combined") {
+        scenario.interventions.push_back(
+            {"solar-capacity-reserve", InterventionType::CapacityBoost, "solar-microgrid", 5, 12, 0.65});
+        scenario.interventions.push_back(
+            {"water-reserve-capacity", InterventionType::CapacityBoost, "water-reserve", 7, 13, 0.25});
+        scenario.interventions.push_back(
+            {"grid-restoration-team", InterventionType::RecoveryBoost, "power-grid", 5, 12, 0.75});
+    }
+    return scenario;
+}
+
+Simulation::Simulation(Scenario scenario, std::uint64_t seed)
+    : scenario_(std::move(scenario)), seed_(seed), random_engine_(seed) {
     validate_and_index();
     reset();
 }
@@ -237,6 +275,8 @@ void Simulation::validate_and_index() {
         validate_unit_interval(asset.resilience, "resilience", asset.id);
         validate_unit_interval(asset.recovery_rate, "recovery_rate", asset.id);
         validate_unit_interval(asset.health, "health", asset.id);
+        validate_unit_interval(asset.failure_probability, "failure_probability", asset.id);
+        validate_unit_interval(asset.failure_severity, "failure_severity", asset.id);
     }
 
     std::unordered_set<std::string> shock_ids;
@@ -261,6 +301,32 @@ void Simulation::validate_and_index() {
             (void)service_from_string(shock.target_id);
             if (shock.intensity > 10.0) {
                 throw std::invalid_argument("Demand surge intensity cannot exceed 10.0 (1000 percent)");
+            }
+        }
+    }
+
+    std::unordered_set<std::string> intervention_ids;
+    for (const auto& intervention : scenario_.interventions) {
+        if (intervention.id.empty() || !intervention_ids.insert(intervention.id).second) {
+            throw std::invalid_argument("Intervention identifiers must be non-empty and unique");
+        }
+        if (intervention.start_tick == 0 || intervention.end_tick < intervention.start_tick) {
+            throw std::invalid_argument("Intervention '" + intervention.id + "' must have a valid 1-based tick interval");
+        }
+        if (!finite(intervention.intensity) || intervention.intensity <= 0.0) {
+            throw std::invalid_argument("Intervention '" + intervention.id + "' intensity must be finite and greater than zero");
+        }
+        if (intervention.type == InterventionType::DemandReduction) {
+            (void)service_from_string(intervention.target_id);
+            if (intervention.intensity > 1.0) {
+                throw std::invalid_argument("Demand reduction intensity must be between 0 and 1");
+            }
+        } else {
+            if (asset_index_.find(intervention.target_id) == asset_index_.end()) {
+                throw std::invalid_argument("Intervention '" + intervention.id + "' references unknown asset '" + intervention.target_id + "'");
+            }
+            if (intervention.intensity > 5.0) {
+                throw std::invalid_argument("Asset intervention intensity cannot exceed 5.0");
             }
         }
     }
@@ -296,6 +362,7 @@ void Simulation::validate_and_index() {
 void Simulation::reset() {
     agents_ = scenario_.agents;
     assets_ = scenario_.assets;
+    random_engine_.seed(seed_);
 }
 
 std::vector<TickMetric> Simulation::run(std::size_t ticks) {
@@ -313,13 +380,26 @@ std::vector<TickMetric> Simulation::run(std::size_t ticks) {
 
 TickMetric Simulation::advance(std::size_t tick) {
     for (auto& asset : assets_) {
-        const double recovery = asset.recovery_rate * (0.25 + 0.75 * asset.resilience) * (1.0 - asset.health);
+        double recovery_multiplier = 1.0;
+        for (const auto& intervention : scenario_.interventions) {
+            if (intervention.type == InterventionType::RecoveryBoost && intervention.target_id == asset.id &&
+                tick >= intervention.start_tick && tick <= intervention.end_tick) {
+                recovery_multiplier *= (1.0 + intervention.intensity);
+            }
+        }
+        const double recovery = asset.recovery_rate * recovery_multiplier *
+            (0.25 + 0.75 * asset.resilience) * (1.0 - asset.health);
         asset.health = clamp_unit(asset.health + recovery);
         for (const auto& shock : scenario_.shocks) {
             if (shock.type == ShockType::CapacityReduction && shock.target_id == asset.id && shock.start_tick == tick) {
                 const double damage = shock.intensity * (1.0 - 0.5 * asset.resilience);
                 asset.health = clamp_unit(asset.health * (1.0 - damage));
             }
+        }
+        std::bernoulli_distribution failure_event(asset.failure_probability);
+        if (failure_event(random_engine_)) {
+            const double random_damage = asset.failure_severity * (1.0 - 0.5 * asset.resilience);
+            asset.health = clamp_unit(asset.health * (1.0 - random_damage));
         }
     }
 
@@ -339,8 +419,15 @@ TickMetric Simulation::advance(std::size_t tick) {
             }
         }
         const double factor = clamp_unit(asset.health * asset.reliability * dependency_factor * shock_factor);
+        double capacity_multiplier = 1.0;
+        for (const auto& intervention : scenario_.interventions) {
+            if (intervention.type == InterventionType::CapacityBoost && intervention.target_id == asset.id &&
+                tick >= intervention.start_tick && tick <= intervention.end_tick) {
+                capacity_multiplier *= (1.0 + intervention.intensity);
+            }
+        }
         asset_factors[index] = factor;
-        service_capacity[index_of(asset.service)] += asset.capacity * factor;
+        service_capacity[index_of(asset.service)] += asset.capacity * factor * capacity_multiplier;
     }
 
     std::array<double, service_count> demand_multipliers{};
@@ -348,6 +435,13 @@ TickMetric Simulation::advance(std::size_t tick) {
     for (const auto& shock : scenario_.shocks) {
         if (shock.type == ShockType::DemandSurge && tick >= shock.start_tick && tick <= shock.end_tick) {
             demand_multipliers[index_of(service_from_string(shock.target_id))] *= (1.0 + shock.intensity);
+        }
+    }
+    for (const auto& intervention : scenario_.interventions) {
+        if (intervention.type == InterventionType::DemandReduction &&
+            tick >= intervention.start_tick && tick <= intervention.end_tick) {
+            const auto service_index = index_of(service_from_string(intervention.target_id));
+            demand_multipliers[service_index] *= (1.0 - intervention.intensity);
         }
     }
 
