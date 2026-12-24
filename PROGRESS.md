@@ -27,12 +27,12 @@
 - cadc784: feat: add matched-seed resilience policy matrix experiments
 - b61c6d5: fix: repair policy matrix CLI summary declaration
 - f93b836: feat: calculate paired policy effects from matched Monte Carlo runs
-- final progress-record commit follows this update
+- ad93e35: docs: record advanced experiment delivery and CI status
 
 ## Validation status
 
 - Previous release baseline: local clean Release build, 3/3 CTest, 3/3 Python launcher tests, syntax checks, scenario runs and installation check were reported passing.
-- CI run 51502814129 for commit f93b836 was queued at the last check; Ubuntu, Windows and macOS jobs had not started. Overall CI is pending, not green.
+- CI run 51502897265 for commit ad93e35 was queued at the last check; Ubuntu, Windows and macOS jobs had not started. Overall CI is pending, not green.
 - CI includes C++ model tests, CLI smoke/invalid-input/Monte Carlo/policy-matrix tests, Python launcher and analytics tests, and Python syntax checks.
 - The policy-matrix CLI path is included in CTest. The new paired policy-analysis behavior is covered by Python unit tests.
 
