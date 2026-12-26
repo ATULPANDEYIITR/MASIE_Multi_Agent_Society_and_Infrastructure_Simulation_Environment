@@ -1,4 +1,8 @@
 import csv
+import hashlib
+import io
+import json
+import zipfile
 import http.client
 import json
 import subprocess
@@ -40,7 +44,7 @@ class ExperimentStudioTests(unittest.TestCase):
     def fake_runner(self, binary, arguments, timeout):
         if self.block_runner:
             self.started.set()
-            self.release_runner.wait(timeout=3)
+            self.release_runner.wait(timeout=15)
 
         scenario = arguments[arguments.index("--scenario") + 1]
         policy = arguments[arguments.index("--policy") + 1]
@@ -187,6 +191,52 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("Choose one of", body["error"])
 
+
+    def test_templates_can_be_saved_updated_loaded_and_deleted(self):
+        payload = {
+            "name": "Stress baseline",
+            "configuration": {
+                "scenario": "stress", "policy": "all", "ticks": 12, "replications": 5, "seed": 2026
+            },
+        }
+        status, saved, _ = self.request(
+            "POST", "/api/templates", payload, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(saved["name"], "Stress baseline")
+        self.assertEqual(saved["configuration"]["scenario"], "stress")
+
+        status, listed, _ = self.request("GET", "/api/templates")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["templates"]), 1)
+        self.assertEqual(listed["templates"][0]["id"], saved["id"])
+
+        payload["name"] = "stress baseline"
+        payload["configuration"]["policy"] = "combined"
+        status, updated, _ = self.request(
+            "POST", "/api/templates", payload, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(updated["id"], saved["id"])
+        self.assertEqual(updated["configuration"]["policy"], "combined")
+
+        status, deleted, _ = self.request(
+            "DELETE", f"/api/templates/{saved['id']}", headers={"Origin": self.origin}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(deleted["deleted"])
+
+    def test_templates_reject_invalid_configuration_and_name(self):
+        for payload in [
+            {"name": "", "configuration": {}},
+            {"name": "Bad", "configuration": {"scenario": "unknown"}},
+            {"name": "x" * 65, "configuration": {}},
+        ]:
+            status, body, _ = self.request(
+                "POST", "/api/templates", payload, {"Origin": self.origin}
+            )
+            self.assertEqual(status, 400)
+
     def test_experiment_completes_persists_and_exports_csv(self):
         status, accepted, _ = self.post_run({
             "scenario": "stress", "policy": "combined", "ticks": 4, "replications": 3, "seed": 2026
@@ -243,6 +293,112 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertIn("Another experiment is running", conflict["error"])
         self.release_runner.set()
         self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+
+
+    def test_running_experiment_can_be_cancelled(self):
+        self.block_runner = True
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 3, "replications": 1, "seed": 1
+        })
+        self.assertEqual(status, 202)
+        self.assertTrue(self.started.wait(timeout=2))
+        status, cancelling, _ = self.request(
+            "POST",
+            f"/api/runs/{accepted['id']}/cancel",
+            headers={"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(cancelling["status"], "running")
+        self.release_runner.set()
+        record = self.wait_for_run(accepted["id"], timeout=15)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertIn("cancelled", record["error"])
+        self.assertIsNone(self.server.application.export_path(accepted["id"]))
+
+    def test_completed_experiment_cannot_be_cancelled(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 12
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+        status, body, _ = self.request(
+            "POST",
+            f"/api/runs/{accepted['id']}/cancel",
+            headers={"Origin": self.origin},
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("Only queued or running", body["error"])
+
+
+    def test_matched_run_comparison_returns_paired_policy_effects(self):
+        completed = []
+        for policy in ("none", "combined"):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 3, "replications": 2, "seed": 2026
+            })
+            self.assertEqual(status, 202)
+            completed.append(self.wait_for_run(accepted["id"]))
+        status, result, _ = self.request(
+            "POST",
+            "/api/compare",
+            {"run_ids": [completed[0]["id"], completed[1]["id"]]},
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["reference"]["policy"], "none")
+        self.assertEqual(result["candidate"]["policy"], "combined")
+        service = next(item for item in result["metrics"] if item["metric"] == "service_level")
+        self.assertEqual(service["paired_comparisons"], 2)
+        self.assertAlmostEqual(service["delta_mean"], 0.0)
+
+    def test_comparison_rejects_unmatched_experiment_configuration(self):
+        first_status, first, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 7
+        })
+        self.assertEqual(first_status, 202)
+        self.assertEqual(self.wait_for_run(first["id"])["status"], "completed")
+        second_status, second, _ = self.post_run({
+            "scenario": "growth", "policy": "combined", "ticks": 2, "replications": 1, "seed": 7
+        })
+        self.assertEqual(second_status, 202)
+        self.assertEqual(self.wait_for_run(second["id"])["status"], "completed")
+        status, body, _ = self.request(
+            "POST", "/api/compare", {"run_ids": [first["id"], second["id"]]}, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("same scenario", body["error"])
+
+
+    def test_portable_bundle_contains_manifest_summary_csv_and_checksum(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 3, "replications": 2, "seed": 77
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        self.assertEqual(record["status"], "completed")
+        bundle = self.server.application.build_bundle(record["id"])
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            self.assertEqual(set(archive.namelist()), {"manifest.json", "summary.json", "results.csv"})
+            manifest = json.loads(archive.read("manifest.json"))
+            summary = json.loads(archive.read("summary.json"))
+            csv_data = archive.read("results.csv")
+        self.assertEqual(manifest["bundle_format"], "masie-experiment-bundle")
+        self.assertEqual(manifest["run"]["id"], record["id"])
+        self.assertEqual(manifest["files"]["results.csv"]["sha256"], hashlib.sha256(csv_data).hexdigest())
+        self.assertEqual(summary["replications"], 2)
+
+    def test_standalone_report_includes_metrics_provenance_and_limitations(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 3, "replications": 2, "seed": 77
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        report = self.server.application.render_report(record["id"])
+        self.assertIn("<!doctype html>", report)
+        self.assertIn("Overall service level", report)
+        self.assertIn("Original CSV SHA-256", report)
+        self.assertIn("not calibrated prediction intervals", report)
+        self.assertNotIn("https://", report)
 
     def test_csv_export_is_not_available_for_unknown_runs(self):
         status, body, _ = self.request("GET", "/api/runs/00000000-0000-0000-0000-000000000000/csv")
