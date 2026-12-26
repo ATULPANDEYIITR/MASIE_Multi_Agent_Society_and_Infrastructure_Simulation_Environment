@@ -8,6 +8,12 @@ from tools.analyze_results import METRICS, analyze_file, quantile, write_summary
 
 
 class ExperimentAnalysisTests(unittest.TestCase):
+    def test_quantile_interpolates_between_samples(self):
+        self.assertAlmostEqual(quantile([0.0, 1.0], 0.5), 0.5)
+        self.assertAlmostEqual(quantile([1.0, 2.0, 3.0, 4.0], 0.5), 2.5)
+        self.assertAlmostEqual(quantile([1.0, 2.0, 3.0, 4.0], 0.0), 1.0)
+        self.assertAlmostEqual(quantile([1.0, 2.0, 3.0, 4.0], 1.0), 4.0)
+
     def test_summarizes_last_tick_per_seeded_replication(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "experiment.csv"

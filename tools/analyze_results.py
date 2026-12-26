@@ -31,13 +31,11 @@ def quantile(sorted_values: list[float], probability: float) -> float:
         raise ValueError("Cannot calculate a quantile from an empty sample")
     if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
         raise ValueError("Quantile probability must be between 0 and 1")
-    return sorted_values[0] + (
-        probability * (len(sorted_values) - 1)
-        - math.floor(probability * (len(sorted_values) - 1))
-    ) * (
-        sorted_values[math.ceil(probability * (len(sorted_values) - 1))]
-        - sorted_values[math.floor(probability * (len(sorted_values) - 1))]
-    ) if len(sorted_values) > 1 else sorted_values[0]
+    position = probability * (len(sorted_values) - 1)
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    fraction = position - lower
+    return sorted_values[lower] + fraction * (sorted_values[upper] - sorted_values[lower])
 
 
 def summarize(values: list[float]) -> dict[str, float]:
