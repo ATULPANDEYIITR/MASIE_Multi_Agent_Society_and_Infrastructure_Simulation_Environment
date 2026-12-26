@@ -47,12 +47,13 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
-            "form-action 'self'; frame-ancestors 'none'; object-src 'none'",
-        )
+        if not (extra and "Content-Security-Policy" in extra):
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+                "form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+            )
         if extra:
             for key, value in extra.items():
                 self.send_header(key, value)
@@ -155,10 +156,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         import re
-        match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})(/csv)?", path)
+        match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})(?:/(csv|bundle|report))?", path)
         if match:
             run_id = match.group(1)
-            if match.group(2):
+            asset = match.group(2)
+            if asset == "csv":
                 csv_path = self.server.application.export_path(run_id)
                 if csv_path is None:
                     self._error(404, "CSV export is not available for this run.")
@@ -169,6 +171,35 @@ class RequestHandler(BaseHTTPRequestHandler):
                     body,
                     "text/csv; charset=utf-8",
                     {"Content-Disposition": f'attachment; filename="masie-{run_id}.csv"'},
+                )
+                return
+            if asset == "bundle":
+                try:
+                    body = self.server.application.build_bundle(run_id)
+                except ValueError as error:
+                    self._error(404, str(error))
+                    return
+                self._send(
+                    200,
+                    body,
+                    "application/zip",
+                    {"Content-Disposition": f'attachment; filename="masie-{run_id}-bundle.zip"'},
+                )
+                return
+            if asset == "report":
+                try:
+                    body = self.server.application.render_report(run_id).encode("utf-8")
+                except ValueError as error:
+                    self._error(404, str(error))
+                    return
+                self._send(
+                    200,
+                    body,
+                    "text/html; charset=utf-8",
+                    {
+                        "Content-Disposition": f'attachment; filename="masie-{run_id}-report.html"',
+                        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+                    },
                 )
                 return
             record = self.server.application.get_run(run_id)

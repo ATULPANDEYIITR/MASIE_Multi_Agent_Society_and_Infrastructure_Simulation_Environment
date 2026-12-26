@@ -1,4 +1,8 @@
 import csv
+import hashlib
+import io
+import json
+import zipfile
 import http.client
 import json
 import subprocess
@@ -363,6 +367,38 @@ class ExperimentStudioTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertIn("same scenario", body["error"])
+
+
+    def test_portable_bundle_contains_manifest_summary_csv_and_checksum(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 3, "replications": 2, "seed": 77
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        self.assertEqual(record["status"], "completed")
+        bundle = self.server.application.build_bundle(record["id"])
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            self.assertEqual(set(archive.namelist()), {"manifest.json", "summary.json", "results.csv"})
+            manifest = json.loads(archive.read("manifest.json"))
+            summary = json.loads(archive.read("summary.json"))
+            csv_data = archive.read("results.csv")
+        self.assertEqual(manifest["bundle_format"], "masie-experiment-bundle")
+        self.assertEqual(manifest["run"]["id"], record["id"])
+        self.assertEqual(manifest["files"]["results.csv"]["sha256"], hashlib.sha256(csv_data).hexdigest())
+        self.assertEqual(summary["replications"], 2)
+
+    def test_standalone_report_includes_metrics_provenance_and_limitations(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 3, "replications": 2, "seed": 77
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        report = self.server.application.render_report(record["id"])
+        self.assertIn("<!doctype html>", report)
+        self.assertIn("Overall service level", report)
+        self.assertIn("Original CSV SHA-256", report)
+        self.assertIn("not calibrated prediction intervals", report)
+        self.assertNotIn("https://", report)
 
     def test_csv_export_is_not_available_for_unknown_runs(self):
         status, body, _ = self.request("GET", "/api/runs/00000000-0000-0000-0000-000000000000/csv")

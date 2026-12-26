@@ -109,6 +109,10 @@ function renderSummary(record) {
   renderPolicySummary(chartSelect.value);
   $("#csv-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/csv";
   $("#csv-download").hidden = false;
+  $("#bundle-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/bundle";
+  $("#bundle-download").hidden = false;
+  $("#report-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/report";
+  $("#report-download").hidden = false;
 }
 
 function renderPolicySummary(policy) {

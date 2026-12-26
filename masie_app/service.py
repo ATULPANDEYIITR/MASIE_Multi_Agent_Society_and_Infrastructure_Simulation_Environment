@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import html
+import io
 import json
 import sqlite3
+import zipfile
 from contextlib import contextmanager
 import subprocess
 import threading
@@ -13,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from tools.analyze_results import METRICS, analyze_file, summarize
+from masie_app import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ("baseline", "growth", "stress", "recovery")
@@ -403,6 +408,136 @@ class ApplicationService:
             "metrics": metric_results,
             "interpretation": "Delta is candidate minus reference for matched replication seeds.",
         }
+
+    def build_bundle(self, run_id: str) -> bytes:
+        """Create a portable ZIP containing a manifest, summary and the original CSV."""
+        record = self.get_run(run_id)
+        csv_path = self.export_path(run_id)
+        if record is None or csv_path is None:
+            raise ValueError("A completed experiment with a validated CSV export is required.")
+        csv_bytes = csv_path.read_bytes()
+        manifest = {
+            "bundle_format": "masie-experiment-bundle",
+            "bundle_version": 1,
+            "application_version": __version__,
+            "created_at": utc_now(),
+            "run": {
+                "id": record["id"],
+                "scenario": record["scenario"],
+                "policy": record["policy"],
+                "ticks": record["ticks"],
+                "replications": record["replications"],
+                "seed": record["seed"],
+                "created_at": record["created_at"],
+                "started_at": record["started_at"],
+                "finished_at": record["finished_at"],
+            },
+            "files": {
+                "results.csv": {
+                    "bytes": len(csv_bytes),
+                    "sha256": hashlib.sha256(csv_bytes).hexdigest(),
+                }
+            },
+        }
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest, indent=2, allow_nan=False))
+            archive.writestr("summary.json", json.dumps(record["summary"], indent=2, allow_nan=False))
+            archive.writestr("results.csv", csv_bytes)
+        return buffer.getvalue()
+
+    def render_report(self, run_id: str) -> str:
+        """Render a self-contained HTML research report for a completed experiment."""
+        record = self.get_run(run_id)
+        csv_path = self.export_path(run_id)
+        if record is None or csv_path is None or not record["summary"]:
+            raise ValueError("A completed experiment with a validated summary is required.")
+        summary = record["summary"]
+        policies = sorted({row["policy"] for row in summary["metrics"]})
+        labels = {
+            "service_level": "Overall service level",
+            "average_wellbeing": "Community wellbeing",
+            "average_trust": "Social trust",
+            "electricity_level": "Electricity availability",
+            "water_level": "Water availability",
+            "mobility_level": "Mobility availability",
+            "healthcare_level": "Healthcare availability",
+        }
+
+        def safe(value: Any) -> str:
+            return html.escape(str(value), quote=True)
+
+        def percent(value: Any) -> str:
+            return f"{float(value) * 100:.2f}%" if value is not None else "—"
+
+        sections: list[str] = []
+        for policy in policies:
+            rows = [row for row in summary["metrics"] if row["policy"] == policy]
+            table_rows = []
+            for row in rows:
+                paired_delta = percent(row.get("delta_vs_none_mean"))
+                table_rows.append(
+                    "<tr>"
+                    f"<th scope='row'>{safe(labels.get(row['metric'], row['metric']))}</th>"
+                    f"<td>{percent(row['mean'])}</td>"
+                    f"<td>{percent(row['sample_sd'])}</td>"
+                    f"<td>{percent(row['p05'])}</td>"
+                    f"<td>{percent(row['median'])}</td>"
+                    f"<td>{percent(row['p95'])}</td>"
+                    f"<td>{paired_delta}</td>"
+                    f"<td>{int(row.get('paired_comparisons', 0))}</td>"
+                    "</tr>"
+                )
+            sections.append(
+                f"<section><h2>Policy: {safe(policy)}</h2>"
+                "<div class='table-wrap'><table><thead><tr>"
+                "<th>Metric</th><th>Mean</th><th>Sample SD</th><th>5th percentile</th>"
+                "<th>Median</th><th>95th percentile</th><th>Paired delta vs none</th><th>Paired n</th>"
+                "</tr></thead><tbody>"
+                + "".join(table_rows)
+                + "</tbody></table></div></section>"
+            )
+        csv_hash = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+        return (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            f"<title>MASIE research report · {safe(record['id'])}</title>"
+            "<style>"
+            "body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#f5f7fa;color:#182333}"
+            "main{max-width:1160px;margin:32px auto;padding:0 20px}"
+            "header,section,.caveat{background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:20px;margin:18px 0}"
+            "h1{font-size:28px;margin:0 0 6px}h2{font-size:18px;margin:0 0 12px}"
+            ".muted{color:#607086;font-size:13px}.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}"
+            ".meta div{padding:10px;background:#f5f7fa;border-radius:8px}.meta small{display:block;color:#607086}"
+            ".table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:780px}"
+            "th,td{text-align:left;padding:9px;border-bottom:1px solid #e6ebf1;font-size:12px}"
+            "thead th{color:#526279;background:#f6f8fb}.caveat{border-left:4px solid #d46a62}"
+            "code{overflow-wrap:anywhere}footer{color:#64748b;font-size:12px;padding:20px 0}"
+            "</style></head><body><main>"
+            "<header><p class='muted'>MASIE EXPERIMENT STUDIO · RESEARCH EXPORT</p>"
+            "<h1>Experiment results report</h1>"
+            "<p class='muted'>Generated by MASIE Experiment Studio version " + safe(__version__) + "</p>"
+            "<div class='meta'>"
+            f"<div><small>Experiment ID</small><strong>{safe(record['id'])}</strong></div>"
+            f"<div><small>Scenario</small><strong>{safe(record['scenario'])}</strong></div>"
+            f"<div><small>Policy</small><strong>{safe(record['policy'])}</strong></div>"
+            f"<div><small>Ticks</small><strong>{int(record['ticks'])}</strong></div>"
+            f"<div><small>Replications</small><strong>{int(record['replications'])}</strong></div>"
+            f"<div><small>Base seed</small><strong>{safe(record['seed'])}</strong></div>"
+            f"<div><small>Created</small><strong>{safe(record['created_at'])}</strong></div>"
+            f"<div><small>Completed</small><strong>{safe(record['finished_at'])}</strong></div>"
+            "</div></header>"
+            + "".join(sections)
+            + "<aside class='caveat'><h2>Interpretation and limitations</h2>"
+            "<p>These statistics describe outputs from the selected MASIE model configuration and random seeds. "
+            "Percentile ranges are descriptive simulation distributions, not calibrated prediction intervals or "
+            "confidence intervals for a real population. Policy effects are illustrative model assumptions and "
+            "must not be treated as measured causal effects or operational recommendations.</p>"
+            "</aside>"
+            f"<footer>Original CSV SHA-256: <code>{csv_hash}</code><br>"
+            "Source of truth: the native MASIE C++ simulation engine.</footer>"
+            "</main></body></html>"
+        )
 
     def export_path(self, run_id: str) -> Path | None:
         with self._connection() as connection:
