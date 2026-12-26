@@ -121,7 +121,7 @@ function renderPolicySummary(policy) {
     const row = byMetric[metric];
     if (!row) return;
     const tr = document.createElement("tr");
-    [label, percent(row.mean), percent(row.sample_sd), percent(row.p05), percent(row.p95)]
+    [label, percent(row.mean), percent(row.sample_sd), percent(row.p05), percent(row.p95), percent(row.delta_vs_none_mean), String(row.paired_comparisons ?? 0)]
       .forEach(value => {
         const cell = document.createElement("td");
         cell.textContent = value;

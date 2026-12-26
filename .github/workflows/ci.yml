@@ -31,6 +31,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Set up Node.js for browser syntax checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMASIE_BUILD_TESTS=ON
 
@@ -43,8 +48,11 @@ jobs:
       - name: Run Python launcher and analytics tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Check browser JavaScript syntax
+        run: node --check web/app.js
+
       - name: Check Python syntax
-        run: python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
+        run: python -m py_compile app.py main.py masie_app/__init__.py masie_app/service.py masie_app/server.py tests/test_app.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
 
   container-smoke:
     name: Build and smoke-test Docker application

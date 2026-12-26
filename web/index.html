@@ -59,8 +59,8 @@
             <option value="all">Compare all policies</option>
           </select>
           <div class="form-row">
-            <div><label for="ticks">Simulation ticks</label><input id="ticks" name="ticks" type="number" min="1" max="2000" value="30" required></div>
-            <div><label for="replications">Replications</label><input id="replications" name="replications" type="number" min="1" max="250" value="50" required></div>
+            <div><label for="ticks">Simulation ticks</label><input id="ticks" name="ticks" type="number" min="1" max="1000" value="30" required></div>
+            <div><label for="replications">Replications</label><input id="replications" name="replications" type="number" min="1" max="100" value="50" required></div>
           </div>
           <label for="seed">Base random seed</label>
           <input id="seed" name="seed" type="number" min="0" max="9007199254740991" value="2026" step="1" required>
@@ -104,7 +104,7 @@
           </div>
           <div class="summary-table-wrap">
             <table>
-              <thead><tr><th>Metric</th><th>Mean</th><th>Sample SD</th><th>5th percentile</th><th>95th percentile</th></tr></thead>
+              <thead><tr><th>Metric</th><th>Mean</th><th>Sample SD</th><th>5th percentile</th><th>95th percentile</th><th>Paired Δ vs none</th><th>Paired n</th></tr></thead>
               <tbody id="summary-table"></tbody>
             </table>
           </div>

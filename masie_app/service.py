@@ -17,8 +17,8 @@ from tools.analyze_results import analyze_file
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ("baseline", "growth", "stress", "recovery")
 POLICIES = ("none", "conservation", "microgrid", "combined", "all")
-MAX_TICKS = 2000
-MAX_REPLICATIONS = 250
+MAX_TICKS = 1000
+MAX_REPLICATIONS = 100
 MAX_SEED = (1 << 64) - 1
 MAX_EXPORT_BYTES = 128 * 1024 * 1024
 RUN_TIMEOUT_SECONDS = 900

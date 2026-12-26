@@ -20,7 +20,7 @@
 
 - Added an optional browser-based application while keeping the C++ engine as the simulation source of truth.
 - Added a local Python HTTP API and responsive static dashboard with experiment configuration, background run status, service performance chart, policy comparison, persistent history and CSV download.
-- Added strict run payload validation, one active experiment per app process, a 15-minute execution timeout, a 128 MiB CSV limit and dashboard-specific limits of 2,000 ticks and 250 replications.
+- Added strict run payload validation, one active experiment per app process, a 15-minute execution timeout, a 128 MiB CSV limit and dashboard-specific limits of 1,000 ticks and 100 replications.
 - Added a versioned SQLite run catalog and startup recovery that marks interrupted runs as failed.
 - Added loopback-only default binding, local Host and same-Origin validation for state-changing requests, restrictive browser security headers and no external frontend assets.
 - Added multi-stage Dockerfile and Compose deployment: non-root runtime, read-only root filesystem, no-new-privileges, dropped capabilities, loopback-only host port publication and persistent named data volume.
@@ -30,7 +30,8 @@
 ## Current delivery status
 
 - Previous hardening PR #1 remains the base for this continued application work; its six-job CI matrix passed. New application files and deployment work are being added on the same development branch for review in the updated PR.
-- Application-specific Python and C++ tests and the container smoke job are included in the expanded workflow; their outcome must be read from the latest Actions run before release acceptance.
+- The first application CI run exposed one test-only failure: the invalid-scenario test asserted for a field name not included in the validator's supported-values error. The assertion now checks the actual contract. A new run is required to verify the correction.
+- The workflow now checks browser JavaScript syntax with Node.js, compiles all Python application modules and test files, and includes a Docker end-to-end health/run/CSV smoke test.
 - No public cloud deployment or remote-user authentication is configured. The supplied deployment target is a trusted local workstation.
 - No performance benchmark or manual cross-browser acceptance test has been claimed.
 - No release tag has been created.
@@ -39,5 +40,5 @@
 
 - The app intentionally runs one experiment at a time and does not yet support cancellation or multi-user access.
 - Application history/exports are persisted locally. Users should back up the configured data directory or Docker volume.
-- The browser UI has not been manually accepted in real desktop/mobile browsers from this execution environment.
+- The browser UI has not been manually accepted in real desktop/mobile browsers from this execution environment. Manual acceptance remains a release gate even after automated CI passes.
 - The simulation remains an illustrative research model and is not validated for live infrastructure operations.

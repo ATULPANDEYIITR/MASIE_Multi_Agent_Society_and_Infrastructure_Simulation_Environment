@@ -1,0 +1,105 @@
+# MASIE Experiment Studio user guide
+
+## Purpose
+
+MASIE Experiment Studio is a local browser interface for running the existing MASIE C++ simulator. It does not contain a second implementation of the simulation model. All trajectories, model assumptions, random seeds, and policy behavior come from the native MASIE executable.
+
+The dashboard is intended for learning, exploratory research, and internally consistent what-if comparisons. Outputs are not calibrated forecasts or operational infrastructure guidance.
+
+## Start the application
+
+From the repository root, run:
+
+    python app.py
+
+The launcher builds the native executable with CMake if required and starts the local HTTP service. Open:
+
+    http://127.0.0.1:8765
+
+The default listener is loopback-only. Stop the application with Ctrl+C in the terminal.
+
+To select a different build directory or local data directory:
+
+    python app.py --build-dir build --config Release --data-dir data --port 8765
+
+An existing executable can be supplied without rebuilding:
+
+    python app.py --binary build/masie --data-dir data
+
+On Windows, use the actual executable path, for example build\Release\masie.exe.
+
+## Configure an experiment
+
+The experiment builder accepts the following values:
+
+| Field | Available values | Meaning |
+| --- | --- | --- |
+| Scenario | baseline, growth, stress, recovery | Selects the agent groups, infrastructure assets, shocks and initial conditions. |
+| Resilience policy | none, conservation, microgrid, combined, all | Selects no intervention, one built-in policy, both policies, or a matched-seed comparison of all four policies. |
+| Simulation ticks | 1-1,000 | Number of discrete time steps in each replication. |
+| Replications | 1-100 | Number of Monte Carlo runs per policy. |
+| Base seed | Unsigned 64-bit integer | First seed in the consecutive replication sequence. |
+
+The dashboard applies stricter limits than the native CLI to keep interactive requests bounded. The direct CLI remains available for larger experiments.
+
+### Scenario meanings
+
+- **Baseline:** representative groups and moderate essential-service demand.
+- **Growth:** population increases by 18% while infrastructure capacity remains unchanged.
+- **Stress:** electricity and water disruption, electricity demand surge, and seeded stochastic asset failures.
+- **Recovery:** mobility disruption followed by modeled asset recovery.
+
+### Policy meanings
+
+- **None:** control run without an intervention.
+- **Conservation:** reduces modeled electricity and water demand during configured ticks.
+- **Microgrid:** boosts modeled solar and water-reserve capacity and accelerates grid recovery.
+- **Combined:** applies conservation and microgrid actions.
+- **All:** runs none, conservation, microgrid and combined using matching replication seed sequences.
+
+Policy magnitudes are illustrative assumptions documented in docs/model-assumptions.md. A better modeled outcome does not establish that an intervention would have the same effect in a real region.
+
+## Run lifecycle
+
+The application returns an experiment identifier and reports one of four states:
+
+- **Queued:** accepted by the local application worker.
+- **Running:** the C++ simulator is executing.
+- **Completed:** the CSV was created and passed the shared experiment analyzer.
+- **Failed:** the process, export, or analyzer reported an error.
+
+Only one experiment may run at a time within a single application process. A second request receives a conflict response rather than launching another CPU-intensive run. The native application enforces a 15-minute timeout and a 128 MiB output limit. If the process is restarted while a run is queued or running, the next startup marks that run as failed with an interruption message.
+
+## Understand the results
+
+The dashboard shows the final-tick mean across replications for:
+
+- Overall service level.
+- Population-weighted community wellbeing.
+- Population-weighted social trust.
+- Electricity, water, mobility and healthcare availability.
+
+The summary table also shows sample standard deviation and 5th/95th percentiles. These are descriptive distributions of simulator outputs, not real-world confidence or prediction intervals.
+
+For the all-policy experiment, use the policy selector to switch the chart and summary table between each policy. The paired delta column reports policy-minus-none mean differences for matching seed/replication pairs. Positive differences mean the metric is higher under that modeled policy; interpretation depends on the metric and the assumptions.
+
+## History and exports
+
+The history table shows the 25 most recent experiments. Select View to restore the experiment summary. Completed experiments provide a Download experiment CSV link.
+
+The CSV remains the original per-tick output from the native simulator and includes scenario, policy, replication, seed and metric columns. It can be analyzed again with:
+
+    python tools/analyze_results.py data/exports/<run-id>.csv --output results/summary.csv
+
+The run catalog and generated exports are stored under the selected data directory. The default directory is data/ in the repository root. The application does not upload these files.
+
+## Limits and current exclusions
+
+- The browser app is single-user and local-only.
+- Only one experiment is active per app process.
+- The browser UI does not currently support cancelling a running experiment.
+- It does not provide accounts, roles, remote authentication, cloud storage, user-defined scenario uploads, or hosted collaboration.
+- The direct native CLI supports a larger number of ticks and replications.
+- Scenario values remain model assumptions; they are not calibrated against a particular city or infrastructure operator.
+
+For setup and Docker Compose instructions, see docs/deployment.md. For security boundaries, see docs/security.md.

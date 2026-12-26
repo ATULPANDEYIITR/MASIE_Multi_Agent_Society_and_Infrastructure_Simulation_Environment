@@ -109,11 +109,11 @@ class ExperimentStudioTests(unittest.TestCase):
             validate_run_request({}),
             {"scenario": "baseline", "policy": "none", "ticks": 30, "replications": 50, "seed": 42},
         )
-        with self.assertRaisesRegex(ValueError, "scenario"):
+        with self.assertRaisesRegex(ValueError, "Choose one of"):
             validate_run_request({"scenario": "unknown"})
         with self.assertRaisesRegex(ValueError, "integer"):
             validate_run_request({"ticks": True})
-        with self.assertRaisesRegex(ValueError, "between 1 and 2000"):
+        with self.assertRaisesRegex(ValueError, "between 1 and 1000"):
             validate_run_request({"ticks": 2001})
         with self.assertRaisesRegex(ValueError, "Unsupported request fields"):
             validate_run_request({"scenario": "stress", "output": "../../unsafe.csv"})
@@ -224,6 +224,12 @@ class ExperimentStudioTests(unittest.TestCase):
             row["policy"] for row in record["summary"]["metrics"]
         }
         self.assertEqual(policies, {"none", "conservation", "microgrid", "combined"})
+        conservation = next(
+            row for row in record["summary"]["metrics"]
+            if row["policy"] == "conservation" and row["metric"] == "service_level"
+        )
+        self.assertEqual(conservation["paired_comparisons"], 2)
+        self.assertAlmostEqual(conservation["delta_vs_none_mean"], 0.0)
 
     def test_only_one_experiment_can_run_at_a_time(self):
         self.block_runner = True

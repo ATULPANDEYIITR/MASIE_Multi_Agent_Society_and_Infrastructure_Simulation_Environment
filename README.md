@@ -70,7 +70,7 @@ Open http://127.0.0.1:8765 in your browser. Use --build-dir, --config, --data-di
 
     python app.py --build-dir build --config Release --data-dir data --port 8765
 
-The app stores its SQLite catalog and CSV exports in data/ by default. It runs one experiment at a time and applies application limits of 2,000 ticks and 250 replications per request. The native CLI retains its separate limits of 10,000 ticks and 1,000 replications.
+The app stores its SQLite catalog and CSV exports in data/ by default. It runs one experiment at a time and applies application limits of 1,000 ticks and 100 replications per request. The native CLI retains its separate limits of 10,000 ticks and 1,000 replications. The [user guide](docs/user-guide.md) explains configuration, scenarios, metrics, policy comparisons and CSV exports; the [deployment guide](docs/deployment.md) covers native and Docker installation.
 
 ### Run a policy experiment
 
@@ -169,13 +169,17 @@ The suite covers model bounds, enum and dependency validation, finite aggregate 
     │   └── styles.css
     ├── docs/
     │   ├── architecture.md
-    │   └── model-assumptions.md
+    │   ├── deployment.md
+    │   ├── model-assumptions.md
+    │   ├── security.md
+    │   └── user-guide.md
     ├── include/masie/simulation.hpp
     ├── src/
     │   ├── main.cpp
     │   └── simulation.cpp
     ├── tests/
     │   ├── test_analysis.py
+    │   ├── test_app.py
     │   ├── test_launcher.py
     │   └── test_simulation.cpp
     ├── tools/

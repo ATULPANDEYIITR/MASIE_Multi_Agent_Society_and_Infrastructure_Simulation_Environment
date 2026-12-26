@@ -14,6 +14,7 @@ All notable changes to MASIE are documented here.
 - Same-origin checks, loopback-only default binding, security headers and bounded request/run/export limits.
 - Multi-stage Docker image and loopback-only Docker Compose deployment with a non-root runtime, read-only root filesystem, dropped capabilities and persistent data volume.
 - Application API tests covering validation, persistence, experiment completion, policy matrix output, CSV downloads and local-origin security.
+- Dedicated user and deployment guides for native installation, Docker Compose, experiment interpretation, history, backups and troubleshooting.
 
 ### Changed
 
