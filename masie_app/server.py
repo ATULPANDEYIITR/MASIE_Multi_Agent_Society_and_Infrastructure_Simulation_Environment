@@ -202,21 +202,25 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not self._guard(require_origin=True):
             return
         parsed = urlsplit(self.path)
+        import re
+        cancel_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/cancel", parsed.path)
+        if cancel_match:
+            try:
+                record = self.server.application.cancel_run(cancel_match.group(1))
+            except ValueError as error:
+                self._error(409, str(error))
+                return
+            except Exception:
+                self._error(500, "The experiment could not be cancelled.")
+                return
+            if record is None:
+                self._error(404, "Experiment not found.")
+                return
+            self._json(200, record)
+            return
+
         try:
             payload = self._read_json()
-            import re
-            cancel_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/cancel", parsed.path)
-            if cancel_match:
-                try:
-                    record = self.server.application.cancel_run(cancel_match.group(1))
-                except ValueError as error:
-                    self._error(409, str(error))
-                    return
-                if record is None:
-                    self._error(404, "Experiment not found.")
-                    return
-                self._json(200, record)
-                return
             if parsed.path == "/api/templates":
                 template = self.server.application.save_template(
                     payload.get("name") if isinstance(payload, dict) else None,
