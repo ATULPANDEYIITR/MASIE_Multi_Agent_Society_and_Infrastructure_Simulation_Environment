@@ -562,7 +562,11 @@ class ApplicationService:
 
         with self._lock:
             if self._active_run_id is not None:
-                raise RuntimeError("Another experiment is running. Wait for it to finish before starting a new run.")
+                active_record = self.get_run(self._active_run_id)
+                if active_record is None or active_record["status"] not in {"queued", "running"}:
+                    self._active_run_id = None
+                else:
+                    raise RuntimeError("Another experiment is running. Wait for it to finish before starting a new run.")
             with self._connection() as connection:
                 connection.execute(
                     """
