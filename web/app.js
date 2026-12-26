@@ -1,0 +1,345 @@
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const state = { currentRunId: null, currentRecord: null, pollTimer: null, summary: null };
+
+const scenarioDescriptions = {
+  baseline: "A balanced regional system with essential services and moderate capacity constraints.",
+  growth: "Population and service demand increase by 18% while infrastructure capacity remains unchanged.",
+  stress: "Compound electricity and water disruption, temporary demand surge, and stochastic asset failures.",
+  recovery: "A mobility outage followed by resilient asset recovery and service restoration."
+};
+
+const metricLabels = {
+  service_level: "Overall service",
+  average_wellbeing: "Community wellbeing",
+  average_trust: "Social trust",
+  electricity_level: "Electricity",
+  water_level: "Water",
+  mobility_level: "Mobility",
+  healthcare_level: "Healthcare"
+};
+
+function showAlert(message, kind = "error") {
+  const alert = $("#global-alert");
+  alert.textContent = message;
+  alert.className = "alert " + (kind === "success" ? "alert-success" : "alert-error");
+  alert.hidden = false;
+}
+
+function clearAlert() {
+  $("#global-alert").hidden = true;
+  $("#global-alert").textContent = "";
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    cache: "no-store",
+    ...options,
+    headers: { ...(options.headers || {}) }
+  });
+  const contentType = response.headers.get("content-type") || "";
+  const body = contentType.includes("application/json")
+    ? await response.json()
+    : await response.text();
+  if (!response.ok) {
+    throw new Error(body && body.error ? body.error : "Request failed (" + response.status + ").");
+  }
+  return body;
+}
+
+function statusClass(status) {
+  return ({
+    queued: "status-queued",
+    running: "status-running",
+    completed: "status-completed",
+    failed: "status-failed"
+  })[status] || "status-idle";
+}
+
+function statusLabel(status) {
+  return (status || "ready").toUpperCase();
+}
+
+function percent(value) {
+  return Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "—";
+}
+
+function dateLabel(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function setStatus(status) {
+  const pill = $("#run-status");
+  pill.className = "status-pill " + statusClass(status);
+  pill.textContent = statusLabel(status);
+}
+
+function renderSummary(record) {
+  const summary = record.summary;
+  if (!summary || !Array.isArray(summary.metrics)) return;
+  state.summary = summary;
+  state.currentRecord = record;
+
+  $("#empty-state").hidden = true;
+  $("#run-details").hidden = false;
+  $("#detail-scenario").textContent = summary.scenario;
+  $("#detail-policy").textContent = summary.policy;
+  $("#detail-replications").textContent = String(summary.replications);
+  $("#detail-tick").textContent = String(summary.final_tick);
+  $("#run-id-label").textContent = "RUN " + record.id;
+
+  const preferred = summary.policy === "all" ? "none" : summary.policy;
+  const policies = [...new Set(summary.metrics.map(row => row.policy))];
+  const chartSelect = $("#chart-policy");
+  chartSelect.replaceChildren();
+  policies.forEach(policy => {
+    const option = document.createElement("option");
+    option.value = policy;
+    option.textContent = policy;
+    chartSelect.append(option);
+  });
+  chartSelect.value = policies.includes(preferred) ? preferred : policies[0];
+
+  renderPolicySummary(chartSelect.value);
+  $("#csv-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/csv";
+  $("#csv-download").hidden = false;
+}
+
+function renderPolicySummary(policy) {
+  const rows = (state.summary?.metrics || []).filter(row => row.policy === policy);
+  const byMetric = Object.fromEntries(rows.map(row => [row.metric, row]));
+  $("#metric-service").textContent = percent(byMetric.service_level?.mean);
+  $("#metric-wellbeing").textContent = percent(byMetric.average_wellbeing?.mean);
+  $("#metric-trust").textContent = percent(byMetric.average_trust?.mean);
+
+  const body = $("#summary-table");
+  body.replaceChildren();
+  Object.entries(metricLabels).forEach(([metric, label]) => {
+    const row = byMetric[metric];
+    if (!row) return;
+    const tr = document.createElement("tr");
+    [label, percent(row.mean), percent(row.sample_sd), percent(row.p05), percent(row.p95)]
+      .forEach(value => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        tr.append(cell);
+      });
+    body.append(tr);
+  });
+  drawChart(byMetric);
+}
+
+function drawChart(byMetric) {
+  const canvas = $("#metrics-chart");
+  const context = canvas.getContext("2d");
+  const width = canvas.clientWidth || 760;
+  const height = 300;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  context.scale(scale, scale);
+  context.clearRect(0, 0, width, height);
+
+  const keys = Object.keys(metricLabels);
+  const values = keys.map(key => Math.max(0, Math.min(1, byMetric[key]?.mean ?? 0)));
+  const left = 34, right = 14, top = 18, bottom = 74;
+  const chartHeight = height - top - bottom;
+  const chartWidth = width - left - right;
+  context.font = "11px system-ui, sans-serif";
+  context.textAlign = "right";
+  context.fillStyle = "#8490a4";
+  [0, 0.25, 0.5, 0.75, 1].forEach(mark => {
+    const y = top + chartHeight * (1 - mark);
+    context.strokeStyle = "rgba(148,163,184,.16)";
+    context.beginPath();
+    context.moveTo(left, y);
+    context.lineTo(width - right, y);
+    context.stroke();
+    context.fillText(Math.round(mark * 100) + "%", left - 8, y + 4);
+  });
+
+  const slot = chartWidth / keys.length;
+  const barWidth = Math.min(42, slot * 0.52);
+  keys.forEach((key, index) => {
+    const value = values[index];
+    const barHeight = chartHeight * value;
+    const x = left + slot * index + (slot - barWidth) / 2;
+    const y = top + chartHeight - barHeight;
+    context.fillStyle = index < 3 ? "#f05b57" : "#5f86ad";
+    context.fillRect(x, y, barWidth, Math.max(2, barHeight));
+    context.textAlign = "center";
+    context.fillStyle = "#d8deea";
+    context.fillText((value * 100).toFixed(0) + "%", x + barWidth / 2, Math.max(12, y - 8));
+    context.fillStyle = "#9ca8bb";
+    const label = metricLabels[key];
+    const words = label.split(" ");
+    if (words.length > 1 && label.length > 12) {
+      context.fillText(words.slice(0, -1).join(" "), x + barWidth / 2, height - 42);
+      context.fillText(words[words.length - 1], x + barWidth / 2, height - 26);
+    } else {
+      context.fillText(label, x + barWidth / 2, height - 30);
+    }
+  });
+}
+
+function renderRecord(record) {
+  setStatus(record.status);
+  if (record.status === "completed" && record.summary) {
+    renderSummary(record);
+    clearAlert();
+  } else if (record.status === "failed") {
+    $("#empty-state").hidden = false;
+    $("#run-details").hidden = true;
+    showAlert(record.error || "The simulation failed. Check the run record and application log.");
+  }
+}
+
+async function loadHistory() {
+  const body = $("#history-body");
+  try {
+    const result = await api("/api/runs?limit=25");
+    body.replaceChildren();
+    if (!result.runs.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.className = "table-empty";
+      td.textContent = "No experiments yet. Configure your first run above.";
+      tr.append(td);
+      body.append(tr);
+      return;
+    }
+
+    result.runs.forEach(record => {
+      const tr = document.createElement("tr");
+      const runCell = document.createElement("td");
+      const id = document.createElement("span");
+      id.className = "small-run-id";
+      id.textContent = record.id.slice(0, 8).toUpperCase();
+      runCell.append(id);
+      const scenario = document.createElement("td");
+      scenario.textContent = record.scenario;
+      const policy = document.createElement("td");
+      policy.textContent = record.policy;
+      const reps = document.createElement("td");
+      reps.textContent = String(record.replications);
+      const created = document.createElement("td");
+      created.textContent = dateLabel(record.created_at);
+      const status = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "status-pill " + statusClass(record.status);
+      badge.textContent = statusLabel(record.status);
+      status.append(badge);
+      const action = document.createElement("td");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "view-button";
+      button.textContent = "View";
+      button.addEventListener("click", () => selectRun(record.id));
+      action.append(button);
+      tr.append(runCell, scenario, policy, reps, created, status, action);
+      body.append(tr);
+    });
+  } catch (error) {
+    body.replaceChildren();
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "table-empty";
+    td.textContent = "Experiment history could not be loaded: " + error.message;
+    tr.append(td);
+    body.append(tr);
+  }
+}
+
+async function selectRun(runId) {
+  try {
+    const record = await api("/api/runs/" + encodeURIComponent(runId));
+    state.currentRunId = runId;
+    renderRecord(record);
+    if (record.status === "completed") renderSummary(record);
+    if (record.status === "queued" || record.status === "running") pollRun(runId);
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
+async function pollRun(runId) {
+  if (state.pollTimer) clearTimeout(state.pollTimer);
+  try {
+    const record = await api("/api/runs/" + encodeURIComponent(runId));
+    if (state.currentRunId === runId) renderRecord(record);
+    await loadHistory();
+    const active = record.status === "queued" || record.status === "running";
+    $("#run-button").disabled = active;
+    $("#run-button").textContent = active ? "Experiment running…" : "▶ Run experiment";
+    if (active) {
+      state.pollTimer = setTimeout(() => pollRun(runId), 1500);
+    } else {
+      state.pollTimer = null;
+    }
+  } catch (error) {
+    $("#run-button").disabled = false;
+    showAlert(error.message);
+  }
+}
+
+async function startExperiment(event) {
+  event.preventDefault();
+  clearAlert();
+  const form = $("#experiment-form");
+  if (!form.reportValidity()) return;
+  const payload = {
+    scenario: $("#scenario").value,
+    policy: $("#policy").value,
+    ticks: Number($("#ticks").value),
+    replications: Number($("#replications").value),
+    seed: Number($("#seed").value)
+  };
+
+  $("#run-button").disabled = true;
+  $("#run-button").textContent = "Starting experiment…";
+  try {
+    const record = await api("/api/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    state.currentRunId = record.id;
+    setStatus(record.status);
+    showAlert("Experiment accepted. The simulation is running locally.", "success");
+    await loadHistory();
+    await pollRun(record.id);
+  } catch (error) {
+    $("#run-button").disabled = false;
+    $("#run-button").textContent = "▶ Run experiment";
+    showAlert(error.message);
+  }
+}
+
+async function initialize() {
+  try {
+    const meta = await api("/api/meta");
+    $("#version-label").textContent = "v" + meta.version;
+    $("#footer-version").textContent = "v" + meta.version;
+    $("#ticks").max = String(meta.limits.ticks);
+    $("#replications").max = String(meta.limits.replications);
+  } catch (error) {
+    showAlert("Application metadata could not be loaded: " + error.message);
+  }
+  $("#scenario").addEventListener("change", () => {
+    $("#scenario-description").textContent = scenarioDescriptions[$("#scenario").value] || "";
+  });
+  $("#experiment-form").addEventListener("submit", startExperiment);
+  $("#refresh-history").addEventListener("click", loadHistory);
+  $("#chart-policy").addEventListener("change", event => renderPolicySummary(event.target.value));
+  window.addEventListener("resize", () => {
+    if (state.summary) renderPolicySummary($("#chart-policy").value);
+  });
+  await loadHistory();
+}
+
+document.addEventListener("DOMContentLoaded", initialize);

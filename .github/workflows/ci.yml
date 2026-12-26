@@ -45,3 +45,79 @@ jobs:
 
       - name: Check Python syntax
         run: python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
+
+  container-smoke:
+    name: Build and smoke-test Docker application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build --tag masie-experiment-studio:ci .
+
+      - name: Start container
+        run: docker run --detach --name masie-app-ci --publish 127.0.0.1:18765:8765 --volume masie-app-ci-data:/data masie-experiment-studio:ci
+
+      - name: Verify browser API and complete a native simulation
+        run: |
+          python - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          base = "http://127.0.0.1:18765"
+          deadline = time.monotonic() + 45
+          while True:
+              try:
+                  with urllib.request.urlopen(base + "/api/health", timeout=3) as response:
+                      health = json.loads(response.read().decode("utf-8"))
+                  if health.get("status") == "ok":
+                      break
+              except Exception:
+                  if time.monotonic() >= deadline:
+                      raise
+                  time.sleep(1)
+
+          payload = json.dumps({
+              "scenario": "baseline",
+              "policy": "none",
+              "ticks": 3,
+              "replications": 2,
+              "seed": 42
+          }).encode("utf-8")
+          request = urllib.request.Request(
+              base + "/api/runs",
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "Origin": base
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=10) as response:
+              accepted = json.loads(response.read().decode("utf-8"))
+          run_id = accepted["id"]
+
+          deadline = time.monotonic() + 60
+          while time.monotonic() < deadline:
+              with urllib.request.urlopen(base + "/api/runs/" + run_id, timeout=5) as response:
+                  record = json.loads(response.read().decode("utf-8"))
+              if record["status"] == "completed":
+                  break
+              if record["status"] == "failed":
+                  raise RuntimeError(record.get("error", "Container simulation failed"))
+              time.sleep(1)
+          else:
+              raise TimeoutError("Container experiment did not complete")
+
+          assert record["summary"]["replications"] == 2
+          with urllib.request.urlopen(base + "/api/runs/" + run_id + "/csv", timeout=5) as response:
+              csv_data = response.read().decode("utf-8")
+          assert "scenario,policy,replication,seed,tick" in csv_data
+          print("Docker application smoke test passed:", run_id)
+          PY
+
+      - name: Remove test container
+        if: always()
+        run: docker rm --force masie-app-ci

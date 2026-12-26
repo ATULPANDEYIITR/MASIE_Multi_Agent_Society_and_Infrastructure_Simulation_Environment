@@ -1,0 +1,303 @@
+"""Local experiment orchestration, persistence, and result analysis."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+import subprocess
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from tools.analyze_results import analyze_file
+
+ROOT = Path(__file__).resolve().parents[1]
+SCENARIOS = ("baseline", "growth", "stress", "recovery")
+POLICIES = ("none", "conservation", "microgrid", "combined", "all")
+MAX_TICKS = 2000
+MAX_REPLICATIONS = 250
+MAX_SEED = (1 << 64) - 1
+MAX_EXPORT_BYTES = 128 * 1024 * 1024
+RUN_TIMEOUT_SECONDS = 900
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def validate_run_request(payload: Any) -> dict[str, Any]:
+    """Validate a browser experiment request and return normalized values."""
+    if not isinstance(payload, dict):
+        raise ValueError("Request body must be a JSON object.")
+    allowed = {"scenario", "policy", "ticks", "replications", "seed"}
+    unknown = sorted(set(payload) - allowed)
+    if unknown:
+        raise ValueError("Unsupported request fields: " + ", ".join(unknown))
+
+    scenario = payload.get("scenario", "baseline")
+    policy = payload.get("policy", "none")
+    if not isinstance(scenario, str) or scenario not in SCENARIOS:
+        raise ValueError("Choose one of: " + ", ".join(SCENARIOS))
+    if not isinstance(policy, str) or policy not in POLICIES:
+        raise ValueError("Choose one of: " + ", ".join(POLICIES))
+
+    values: dict[str, int] = {}
+    bounds = {
+        "ticks": (1, MAX_TICKS, 30),
+        "replications": (1, MAX_REPLICATIONS, 50),
+        "seed": (0, MAX_SEED, 42),
+    }
+    for name, (minimum, maximum, default) in bounds.items():
+        value = payload.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be an integer.")
+        if not minimum <= value <= maximum:
+            raise ValueError(f"{name} must be between {minimum} and {maximum}.")
+        values[name] = value
+
+    if values["seed"] + values["replications"] - 1 > MAX_SEED:
+        raise ValueError("Seed plus replication count exceeds the unsigned 64-bit range.")
+
+    return {"scenario": scenario, "policy": policy, **values}
+
+
+def default_runner(binary: Path, arguments: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """Invoke the simulator without a shell and capture diagnostic output."""
+    return subprocess.run(
+        [str(binary), *arguments],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+
+
+class ApplicationService:
+    """Single-run local application service backed by a SQLite catalog."""
+
+    def __init__(
+        self,
+        binary: Path,
+        data_dir: Path,
+        runner: Callable[[Path, list[str], int], subprocess.CompletedProcess[str]] | None = None,
+    ) -> None:
+        self.binary = binary.resolve()
+        self.data_dir = data_dir.resolve()
+        self.exports_dir = self.data_dir / "exports"
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.exports_dir.mkdir(parents=True, exist_ok=True)
+        self.database_path = self.data_dir / "masie-app.sqlite3"
+        self.runner = runner or default_runner
+        self._lock = threading.Lock()
+        self._active_run_id: str | None = None
+        self._initialize_database()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 10000")
+        return connection
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def _initialize_database(self) -> None:
+        with self._connection() as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version > 1:
+                raise RuntimeError(f"Unsupported MASIE application database version: {version}")
+            if version == 0:
+                connection.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS runs (
+                        id TEXT PRIMARY KEY,
+                        scenario TEXT NOT NULL,
+                        policy TEXT NOT NULL,
+                        ticks INTEGER NOT NULL,
+                        replications INTEGER NOT NULL,
+                        seed TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK (
+                            status IN ('queued', 'running', 'completed', 'failed')
+                        ),
+                        created_at TEXT NOT NULL,
+                        started_at TEXT,
+                        finished_at TEXT,
+                        exit_code INTEGER,
+                        csv_file TEXT,
+                        summary_json TEXT,
+                        error TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_runs_created_at
+                        ON runs(created_at DESC);
+                    PRAGMA user_version = 1;
+                    """
+                )
+            connection.execute(
+                """
+                UPDATE runs
+                SET status = 'failed',
+                    finished_at = ?,
+                    error = 'Application restarted before this experiment finished.'
+                WHERE status IN ('queued', 'running')
+                """,
+                (utc_now(),),
+            )
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        summary = item.pop("summary_json", None)
+        item.pop("csv_file", None)
+        item["summary"] = json.loads(summary) if summary else None
+        return item
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 50))
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM runs ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
+    def export_path(self, run_id: str) -> Path | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT status, csv_file FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
+        if not row or row["status"] != "completed" or not row["csv_file"]:
+            return None
+        # The database stores only a generated basename, never a client-supplied path.
+        basename = row["csv_file"]
+        if basename != f"{run_id}.csv":
+            return None
+        path = (self.exports_dir / basename).resolve()
+        if path.parent != self.exports_dir.resolve() or not path.is_file():
+            return None
+        return path
+
+    def start_run(self, raw_request: Any) -> dict[str, Any]:
+        payload = validate_run_request(raw_request)
+        run_id = str(uuid.uuid4())
+        created_at = utc_now()
+
+        with self._lock:
+            if self._active_run_id is not None:
+                raise RuntimeError("Another experiment is running. Wait for it to finish before starting a new run.")
+            with self._connection() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO runs (
+                        id, scenario, policy, ticks, replications, seed, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)
+                    """,
+                    (
+                        run_id,
+                        payload["scenario"],
+                        payload["policy"],
+                        payload["ticks"],
+                        payload["replications"],
+                        str(payload["seed"]),
+                        created_at,
+                    ),
+                )
+            self._active_run_id = run_id
+            worker = threading.Thread(
+                target=self._execute_run,
+                args=(run_id, payload),
+                daemon=True,
+                name=f"masie-run-{run_id[:8]}",
+            )
+            try:
+                worker.start()
+            except Exception:
+                self._active_run_id = None
+                with self._connection() as connection:
+                    connection.execute(
+                        "UPDATE runs SET status='failed', finished_at=?, error=? WHERE id=?",
+                        (utc_now(), "Could not start the experiment worker.", run_id),
+                    )
+                raise
+        return self.get_run(run_id) or {"id": run_id, "status": "queued"}
+
+    def _execute_run(self, run_id: str, payload: dict[str, Any]) -> None:
+        csv_path = self.exports_dir / f"{run_id}.csv"
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    "UPDATE runs SET status='running', started_at=? WHERE id=?",
+                    (utc_now(), run_id),
+                )
+            arguments = [
+                "--scenario", payload["scenario"],
+                "--policy", payload["policy"],
+                "--ticks", str(payload["ticks"]),
+                "--replications", str(payload["replications"]),
+                "--seed", str(payload["seed"]),
+                "--output", str(csv_path),
+                "--quiet",
+            ]
+            completed = self.runner(self.binary, arguments, RUN_TIMEOUT_SECONDS)
+            if completed.returncode != 0:
+                diagnostic = completed.stderr or completed.stdout or "Simulator returned a non-zero exit code."
+                raise RuntimeError(diagnostic[-4000:])
+            if not csv_path.is_file():
+                raise RuntimeError("Simulator finished without producing an experiment CSV.")
+            if csv_path.stat().st_size > MAX_EXPORT_BYTES:
+                raise RuntimeError("Experiment output exceeded the application export-size limit.")
+
+            summary_rows = analyze_file(csv_path)
+            summary = {
+                "metrics": summary_rows,
+                "final_tick": payload["ticks"],
+                "replications": payload["replications"],
+                "scenario": payload["scenario"],
+                "policy": payload["policy"],
+            }
+            with self._connection() as connection:
+                connection.execute(
+                    """
+                    UPDATE runs
+                    SET status='completed', finished_at=?, exit_code=0,
+                        csv_file=?, summary_json=?, error=NULL
+                    WHERE id=?
+                    """,
+                    (utc_now(), csv_path.name, json.dumps(summary, allow_nan=False), run_id),
+                )
+        except subprocess.TimeoutExpired:
+            self._mark_failed(run_id, "Simulation exceeded the 15-minute application time limit.")
+            csv_path.unlink(missing_ok=True)
+        except Exception as error:
+            self._mark_failed(run_id, str(error)[:4000])
+            csv_path.unlink(missing_ok=True)
+        finally:
+            with self._lock:
+                if self._active_run_id == run_id:
+                    self._active_run_id = None
+
+    def _mark_failed(self, run_id: str, message: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE runs SET status='failed', finished_at=?, exit_code=1, error=?
+                WHERE id=?
+                """,
+                (utc_now(), message, run_id),
+            )

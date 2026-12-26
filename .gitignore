@@ -14,8 +14,9 @@
 *.exe
 *.out
 
-# Simulation output
+# Simulation and application data
 /results/
+/data/
 masie-results.csv
 *.tmp
 

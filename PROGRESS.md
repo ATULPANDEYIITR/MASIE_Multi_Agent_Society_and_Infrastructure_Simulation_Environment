@@ -1,52 +1,43 @@
 # MASIE progress
 
-## Completed
+## Baseline and simulation engine
 
-- Confirmed read, admin and push access to the public repository and default branch main.
-- Preserved the original head commit 0088e1a02ce3be27dba58622c84b7329ecc28552 on remote branch backup-before-agent.
-- Inspected the initial project and replaced its placeholder-only structure with the C++17 simulation engine, CLI, tests, documentation and CI.
-- Added infrastructure dependencies, shocks, weighted service allocation and agent wellbeing/trust indicators.
-- Added seeded per-tick infrastructure failure hazards and validation of risk parameters.
-- Added conservation, microgrid capacity and accelerated-recovery interventions with strict target/window/intensity validation.
-- Added CLI Monte Carlo replications, sequential 64-bit seeds, replication-aware CSV exports and final mean/sample-SD/percentile summaries.
-- Added tools/analyze_results.py to calculate final-tick replication distributions using only the Python standard library.
-- Added C++ tests for seeded repeatability, different-seed variation, shock behavior, policy effect and invalid input.
-- Added Python analysis tests for final-tick selection, malformed input, same-number/different-seed isolation and summary CSV generation.
-- Added validation for invalid enum values in agent service demands and infrastructure service assignments; included the required utility header explicitly in the CLI.
-- Added a policy-matrix mode (`--policy all`) that runs all four built-in policies with the same replication seed sequence and writes one comparison CSV.
-- Extended the experiment analyzer with paired policy-minus-`none` deltas using matching scenario/replication/seed identifiers, including paired means, sample SDs and percentile ranges.
-- Updated model version to 0.2.0 and documented stochastic assumptions and policy parameters.
+- Repository inspected before modification: C++17 simulation library and CLI, Python launcher and experiment analyzer, CMake build, C++/Python tests, CI, architecture and model assumption documentation.
+- Existing history preserved, including remote branch backup-before-agent.
+- Core simulation contains five aggregate agent groups, four infrastructure services, dependency-aware assets, deterministic shocks, seeded stochastic failures, conservation/microgrid/recovery policies, and matched-seed Monte Carlo policy evaluation.
+- Latest pre-application hardening PR CI completed successfully on all six OS/Python combinations (Ubuntu, macOS, Windows; Python 3.10 and 3.13).
 
-## Recent commits
+## Hardening changes
 
-- 41fafeff: feat: add stochastic infrastructure risk and resilience interventions
-- 8423cac: feat: add seeded Monte Carlo experiments and policy evaluation
-- 30f80f6: feat: add experiment analysis and Monte Carlo CLI checks
-- 2e9a9c2: docs: document Monte Carlo experiments and resilience policies
-- afc3d13: fix: validate service enums and preserve seed-level analytics
-- cadc784: feat: add matched-seed resilience policy matrix experiments
-- b61c6d5: fix: repair policy matrix CLI summary declaration
-- f93b836: feat: calculate paired policy effects from matched Monte Carlo runs
-- ad93e35: docs: record advanced experiment delivery and CI status
-- 125d136: docs: correct final commit and current CI record
-- 7aa4195: fix: restore policy matrix CLI summary declaration
+- Validated shock and intervention enum values and rejected duplicate infrastructure dependencies.
+- Added finite aggregate population, demand, capacity and allocation-weight checks.
+- Added runtime overflow guards for recovery, capacity, demand modifiers and aggregate metrics.
+- Normalized allocation weights to avoid overflow when summing priorities.
+- Hardened experiment CSV parsing against duplicate columns/rows, malformed data, invalid seed/tick/replication ranges and out-of-range or non-finite metrics.
+- Corrected and tested quantile interpolation.
 
-## Validation status
+## MASIE Experiment Studio application
 
-- Previous release baseline: local clean Release build, 3/3 CTest, 3/3 Python launcher tests, syntax checks, scenario runs and installation check were reported passing.
-- CI run 51503005260 for the corrected CLI commit 7aa4195 was queued at the last check; Ubuntu, Windows and macOS jobs had not started. Overall CI is pending, not green.
-- A final source-tree review found the CLI summary declaration had regressed in a later tree update; commit 7aa4195 restores the declaration before relying on CI.
-- CI includes C++ model tests, CLI smoke/invalid-input/Monte Carlo/policy-matrix tests, Python launcher and analytics tests, and Python syntax checks.
-- The policy-matrix CLI path is included in CTest. The new paired policy-analysis behavior is covered by Python unit tests.
+- Added an optional browser-based application while keeping the C++ engine as the simulation source of truth.
+- Added a local Python HTTP API and responsive static dashboard with experiment configuration, background run status, service performance chart, policy comparison, persistent history and CSV download.
+- Added strict run payload validation, one active experiment per app process, a 15-minute execution timeout, a 128 MiB CSV limit and dashboard-specific limits of 2,000 ticks and 250 replications.
+- Added a versioned SQLite run catalog and startup recovery that marks interrupted runs as failed.
+- Added loopback-only default binding, local Host and same-Origin validation for state-changing requests, restrictive browser security headers and no external frontend assets.
+- Added multi-stage Dockerfile and Compose deployment: non-root runtime, read-only root filesystem, no-new-privileges, dropped capabilities, loopback-only host port publication and persistent named data volume.
+- Added application API tests for validation, browser assets, local-origin controls, completed native simulation flow, SQLite history, policy-matrix analytics and CSV export.
+- Bumped project/application release version to 0.3.0 and updated setup/deployment/security documentation.
 
-## Known environment limitations
+## Current delivery status
 
-- Native git clone cannot resolve github.com in the execution container; remote writes use the authenticated GitHub connection.
-- Branch-protection metadata is not readable through the current integration (HTTP 403).
-- A backup branch exists; backup-before-agent tag and a release tag remain unavailable because tag creation is not exposed.
-- MASIE is a local CLI/research tool. No hosted deployment is configured or required.
+- Previous hardening PR #1 remains the base for this continued application work; its six-job CI matrix passed. New application files and deployment work are being added on the same development branch for review in the updated PR.
+- Application-specific Python and C++ tests and the container smoke job are included in the expanded workflow; their outcome must be read from the latest Actions run before release acceptance.
+- No public cloud deployment or remote-user authentication is configured. The supplied deployment target is a trusted local workstation.
+- No performance benchmark or manual cross-browser acceptance test has been claimed.
+- No release tag has been created.
 
-## Next steps
+## Known limitations and follow-up
 
-- Verify the latest CI matrix on Linux, Windows and macOS and fix any failures.
-- Create a release tag only after all checks pass and only if a supported tag operation is available.
+- The app intentionally runs one experiment at a time and does not yet support cancellation or multi-user access.
+- Application history/exports are persisted locally. Users should back up the configured data directory or Docker volume.
+- The browser UI has not been manually accepted in real desktop/mobile browsers from this execution environment.
+- The simulation remains an illustrative research model and is not validated for live infrastructure operations.

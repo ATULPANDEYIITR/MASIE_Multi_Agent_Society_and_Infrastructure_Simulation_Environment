@@ -1,6 +1,6 @@
 # Architecture
 
-MASIE is a seeded, discrete-time agent-based experiment environment with a C++17 simulation core and Python analysis tools. It uses the C++ and Python standard libraries plus CMake. No network service or external runtime package is required.
+MASIE is a seeded, discrete-time agent-based experiment environment with a C++17 simulation core, Python analysis tools, and an optional browser-based local application. The simulator and application use the C++ and Python standard libraries plus CMake; the local app uses Python's built-in HTTP server and SQLite modules. No external runtime package or third-party web framework is required.
 
 ## Runtime flow
 
@@ -23,7 +23,11 @@ MASIE is a seeded, discrete-time agent-based experiment environment with a C++17
 | src/main.cpp | CLI parsing, Monte Carlo orchestration, uncertainty summaries and CSV generation |
 | main.py | Cross-platform CMake build-and-run wrapper |
 | tools/analyze_results.py | Standard-library experiment CSV analysis |
-| tests/ | C++ model, Python launcher and analysis tests |
+| masie_app/service.py | Run validation, bounded experiment worker, SQLite catalog, export and summary lifecycle |
+| masie_app/server.py | Local HTTP API, same-origin checks, security headers and static application hosting |
+| web/ | Responsive browser UI, charts, experiment history and export controls |
+| app.py | Build-if-needed launcher for the local browser application |
+| tests/ | C++ model, Python launcher, analysis and application API tests |
 
 ## Dependency model
 
@@ -69,3 +73,16 @@ The public Scenario constructor validates non-empty and unique identifiers, supp
 The tick loop checks derived recovery, capacity, demand modifiers and aggregate metrics for floating-point overflow. Fair-allocation weights are normalized by the largest active weight before summation, preserving relative priorities while avoiding overflow in the weight total.
 
 The Python experiment analyzer validates the CSV schema, rejects duplicate columns and duplicate scenario/policy/replication/seed/tick observations, enforces the CLI's replication and tick bounds and the unsigned 64-bit seed range, and checks every modeled proportion for finiteness and the [0, 1] range. It reads rows incrementally and retains only final observations keyed by replication identity.
+
+
+## Browser application architecture
+
+The optional MASIE Experiment Studio keeps the C++ executable as the authoritative simulation engine. The browser sends a strict JSON experiment request to the local Python HTTP service. The service validates an allow-list of scenario/policy names, integer ranges and the 64-bit seed sequence, then invokes the native executable with an argument array (no shell) and a generated CSV destination.
+
+A single background worker runs at a time to keep CPU and disk use predictable. The service tracks queued/running/completed/failed state in SQLite, validates the produced CSV through the shared analysis module, stores summary statistics, and exposes the original CSV through a run-specific download endpoint. The database uses SQLite transaction support and a schema version; incomplete runs are marked failed on the next startup.
+
+The browser is a static same-origin application with no CDN assets or external JavaScript dependencies. It displays final-tick distributions and a compact mean-performance chart. The dashboard is intentionally local and does not implement remote accounts, multi-user authorization, or a public API.
+
+## Local deployment architecture
+
+A native launch (python app.py) builds the C++ executable using the repository's existing CMake launcher and binds the HTTP server to 127.0.0.1 by default. The optional container image uses a multi-stage build, runs as an unprivileged user, and stores persistent application data under /data. The supplied Compose configuration publishes the port only on the host loopback address and applies a read-only container root filesystem, dropped Linux capabilities, and no-new-privileges.

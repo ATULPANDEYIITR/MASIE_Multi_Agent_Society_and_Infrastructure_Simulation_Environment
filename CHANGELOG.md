@@ -2,6 +2,24 @@
 
 All notable changes to MASIE are documented here.
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- Browser-based MASIE Experiment Studio for configuring and monitoring local experiments.
+- Local JSON API with validated scenario, policy, tick, replication and seed constraints.
+- Single-worker asynchronous experiment execution through the existing C++ simulator.
+- SQLite run catalog with restart recovery for interrupted runs.
+- Dashboard metrics, policy selection, responsive service chart, history view and CSV downloads.
+- Same-origin checks, loopback-only default binding, security headers and bounded request/run/export limits.
+- Multi-stage Docker image and loopback-only Docker Compose deployment with a non-root runtime, read-only root filesystem, dropped capabilities and persistent data volume.
+- Application API tests covering validation, persistence, experiment completion, policy matrix output, CSV downloads and local-origin security.
+
+### Changed
+
+- Bumped project/application version to 0.3.0.
+- Documented the optional browser app, local deployment and Docker Compose workflow.
+
 ## [0.2.1] - 2026-12-26
 
 ### Added
