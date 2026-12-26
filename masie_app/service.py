@@ -93,9 +93,11 @@ class ApplicationService:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.exports_dir.mkdir(parents=True, exist_ok=True)
         self.database_path = self.data_dir / "masie-app.sqlite3"
-        self.runner = runner or default_runner
+        self.runner = runner
         self._lock = threading.Lock()
         self._active_run_id: str | None = None
+        self._processes: dict[str, subprocess.Popen[str]] = {}
+        self._cancel_requested: set[str] = set()
         self._initialize_database()
 
     def _connect(self) -> sqlite3.Connection:
@@ -117,7 +119,7 @@ class ApplicationService:
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise RuntimeError(f"Unsupported MASIE application database version: {version}")
             if version == 0:
                 connection.executescript(
@@ -164,6 +166,51 @@ class ApplicationService:
                 )
                 connection.execute("CREATE INDEX IF NOT EXISTS idx_templates_name ON templates(name COLLATE NOCASE)")
                 connection.execute("PRAGMA user_version = 2")
+                version = 2
+
+            if version == 2:
+                connection.execute("ALTER TABLE runs RENAME TO runs_before_cancel")
+                connection.execute(
+                    """
+                    CREATE TABLE runs (
+                        id TEXT PRIMARY KEY,
+                        scenario TEXT NOT NULL,
+                        policy TEXT NOT NULL,
+                        ticks INTEGER NOT NULL,
+                        replications INTEGER NOT NULL,
+                        seed TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK (
+                            status IN ('queued', 'running', 'completed', 'failed', 'cancelled')
+                        ),
+                        created_at TEXT NOT NULL,
+                        started_at TEXT,
+                        finished_at TEXT,
+                        exit_code INTEGER,
+                        csv_file TEXT,
+                        summary_json TEXT,
+                        error TEXT
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    INSERT INTO runs (
+                        id, scenario, policy, ticks, replications, seed, status,
+                        created_at, started_at, finished_at, exit_code, csv_file,
+                        summary_json, error
+                    )
+                    SELECT id, scenario, policy, ticks, replications, seed, status,
+                           created_at, started_at, finished_at, exit_code, csv_file,
+                           summary_json, error
+                    FROM runs_before_cancel
+                    """
+                )
+                connection.execute("DROP TABLE runs_before_cancel")
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC)"
+                )
+                connection.execute("PRAGMA user_version = 3")
+                version = 3
 
             connection.execute(
                 """
@@ -328,9 +375,76 @@ class ApplicationService:
                 raise
         return self.get_run(run_id) or {"id": run_id, "status": "queued"}
 
+    def _run_native(
+        self,
+        run_id: str,
+        arguments: list[str],
+        timeout: int,
+    ) -> subprocess.CompletedProcess[str]:
+        command = [str(self.binary), *arguments]
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        with self._lock:
+            self._processes[run_id] = process
+            cancel_now = run_id in self._cancel_requested
+        if cancel_now and process.poll() is None:
+            process.terminate()
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        finally:
+            with self._lock:
+                self._processes.pop(run_id, None)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+    def cancel_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self.get_run(run_id)
+            if record is None:
+                return None
+            if record["status"] not in {"queued", "running"}:
+                raise ValueError("Only queued or running experiments can be cancelled.")
+            self._cancel_requested.add(run_id)
+            process = self._processes.get(run_id)
+            if process is not None and process.poll() is None:
+                try:
+                    process.terminate()
+                except ProcessLookupError:
+                    pass
+        return self.get_run(run_id)
+
+    def _is_cancel_requested(self, run_id: str) -> bool:
+        with self._lock:
+            return run_id in self._cancel_requested
+
+    def _mark_cancelled(self, run_id: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE runs
+                SET status='cancelled', finished_at=?, exit_code=NULL,
+                    error='Experiment cancelled by the local operator.'
+                WHERE id=? AND status IN ('queued', 'running')
+                """,
+                (utc_now(), run_id),
+            )
+
     def _execute_run(self, run_id: str, payload: dict[str, Any]) -> None:
         csv_path = self.exports_dir / f"{run_id}.csv"
         try:
+            if self._is_cancel_requested(run_id):
+                self._mark_cancelled(run_id)
+                return
             with self._connection() as connection:
                 connection.execute(
                     "UPDATE runs SET status='running', started_at=? WHERE id=?",
@@ -345,7 +459,15 @@ class ApplicationService:
                 "--output", str(csv_path),
                 "--quiet",
             ]
-            completed = self.runner(self.binary, arguments, RUN_TIMEOUT_SECONDS)
+            completed = (
+                self.runner(self.binary, arguments, RUN_TIMEOUT_SECONDS)
+                if self.runner is not None
+                else self._run_native(run_id, arguments, RUN_TIMEOUT_SECONDS)
+            )
+            if self._is_cancel_requested(run_id):
+                self._mark_cancelled(run_id)
+                csv_path.unlink(missing_ok=True)
+                return
             if completed.returncode != 0:
                 diagnostic = completed.stderr or completed.stdout or "Simulator returned a non-zero exit code."
                 raise RuntimeError(diagnostic[-4000:])
@@ -373,13 +495,21 @@ class ApplicationService:
                     (utc_now(), csv_path.name, json.dumps(summary, allow_nan=False), run_id),
                 )
         except subprocess.TimeoutExpired:
-            self._mark_failed(run_id, "Simulation exceeded the 15-minute application time limit.")
+            if self._is_cancel_requested(run_id):
+                self._mark_cancelled(run_id)
+            else:
+                self._mark_failed(run_id, "Simulation exceeded the 15-minute application time limit.")
             csv_path.unlink(missing_ok=True)
         except Exception as error:
-            self._mark_failed(run_id, str(error)[:4000])
+            if self._is_cancel_requested(run_id):
+                self._mark_cancelled(run_id)
+            else:
+                self._mark_failed(run_id, str(error)[:4000])
             csv_path.unlink(missing_ok=True)
         finally:
             with self._lock:
+                self._processes.pop(run_id, None)
+                self._cancel_requested.discard(run_id)
                 if self._active_run_id == run_id:
                     self._active_run_id = None
 

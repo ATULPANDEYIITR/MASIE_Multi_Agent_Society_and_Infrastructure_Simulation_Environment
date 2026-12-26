@@ -290,6 +290,41 @@ class ExperimentStudioTests(unittest.TestCase):
         self.release_runner.set()
         self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
 
+
+    def test_running_experiment_can_be_cancelled(self):
+        self.block_runner = True
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 3, "replications": 1, "seed": 1
+        })
+        self.assertEqual(status, 202)
+        self.assertTrue(self.started.wait(timeout=2))
+        status, cancelling, _ = self.request(
+            "POST",
+            f"/api/runs/{accepted['id']}/cancel",
+            headers={"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(cancelling["status"], "running")
+        self.release_runner.set()
+        record = self.wait_for_run(accepted["id"])
+        self.assertEqual(record["status"], "cancelled")
+        self.assertIn("cancelled", record["error"])
+        self.assertIsNone(self.server.application.export_path(accepted["id"]))
+
+    def test_completed_experiment_cannot_be_cancelled(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 12
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+        status, body, _ = self.request(
+            "POST",
+            f"/api/runs/{accepted['id']}/cancel",
+            headers={"Origin": self.origin},
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("Only queued or running", body["error"])
+
     def test_csv_export_is_not_available_for_unknown_runs(self):
         status, body, _ = self.request("GET", "/api/runs/00000000-0000-0000-0000-000000000000/csv")
         self.assertEqual(status, 404)

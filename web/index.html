@@ -93,7 +93,10 @@
       <section class="panel overview-panel" aria-labelledby="overview-title">
         <div class="panel-heading">
           <div><p class="eyebrow">02 / MONITOR</p><h2 id="overview-title">Experiment overview</h2></div>
-          <span id="run-status" class="status-pill status-idle">READY</span>
+          <div class="status-actions">
+            <span id="run-status" class="status-pill status-idle">READY</span>
+            <button id="cancel-run-button" class="small-button danger-button" type="button" hidden>Cancel run</button>
+          </div>
         </div>
         <div id="empty-state" class="empty-state">
           <div class="empty-orbit" aria-hidden="true"><span>MASIE</span></div>

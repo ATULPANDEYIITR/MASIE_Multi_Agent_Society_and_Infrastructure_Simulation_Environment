@@ -53,7 +53,8 @@ function statusClass(status) {
     queued: "status-queued",
     running: "status-running",
     completed: "status-completed",
-    failed: "status-failed"
+    failed: "status-failed",
+    cancelled: "status-failed"
   })[status] || "status-idle";
 }
 
@@ -75,6 +76,8 @@ function setStatus(status) {
   const pill = $("#run-status");
   pill.className = "status-pill " + statusClass(status);
   pill.textContent = statusLabel(status);
+  const cancelButton = $("#cancel-run-button");
+  if (cancelButton) cancelButton.hidden = !["queued", "running"].includes(status);
 }
 
 function renderSummary(record) {
@@ -190,10 +193,10 @@ function renderRecord(record) {
   if (record.status === "completed" && record.summary) {
     renderSummary(record);
     clearAlert();
-  } else if (record.status === "failed") {
+  } else if (record.status === "failed" || record.status === "cancelled") {
     $("#empty-state").hidden = false;
     $("#run-details").hidden = true;
-    showAlert(record.error || "The simulation failed. Check the run record and application log.");
+    showAlert(record.error || (record.status === "cancelled" ? "Experiment cancelled." : "The simulation failed."));
   }
 }
 
@@ -283,6 +286,18 @@ async function pollRun(runId) {
     }
   } catch (error) {
     $("#run-button").disabled = false;
+    showAlert(error.message);
+  }
+}
+
+async function cancelCurrentRun() {
+  if (!state.currentRunId) return;
+  try {
+    const record = await api("/api/runs/" + encodeURIComponent(state.currentRunId) + "/cancel", { method: "POST" });
+    renderRecord(record);
+    showAlert("Cancellation requested. The simulator process is being stopped.", "success");
+    await pollRun(state.currentRunId);
+  } catch (error) {
     showAlert(error.message);
   }
 }
@@ -415,6 +430,7 @@ async function initialize() {
   } catch (error) {
     showAlert("Application metadata could not be loaded: " + error.message);
   }
+  $("#cancel-run-button").addEventListener("click", cancelCurrentRun);
   $("#save-template-button").addEventListener("click", saveCurrentTemplate);
   $("#load-template-button").addEventListener("click", loadSelectedTemplate);
   $("#delete-template-button").addEventListener("click", deleteSelectedTemplate);
