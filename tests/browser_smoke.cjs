@@ -12,6 +12,17 @@ async function main() {
     await desktop.locator("#builder-title").waitFor({ state: "visible" });
     await desktop.locator("#history-title").waitFor({ state: "visible" });
 
+    await desktop.fill("#template-name", "CI stress matrix");
+    await desktop.locator("#save-template-button").click();
+    await desktop.waitForFunction(
+      () => [...document.querySelectorAll("#template-select option")].some(option => option.textContent === "CI stress matrix"),
+      null,
+      { timeout: 10000 }
+    );
+    assert.equal(await desktop.locator("#template-select option").count(), 1);
+    await desktop.selectOption("#template-select", { label: "CI stress matrix" });
+    await desktop.locator("#load-template-button").click();
+
     await desktop.selectOption("#scenario", "stress");
     await desktop.selectOption("#policy", "all");
     await desktop.fill("#ticks", "3");
@@ -38,6 +49,47 @@ async function main() {
     ]);
     assert.match(download.suggestedFilename(), /^masie-[0-9a-f-]{36}\.csv$/i);
     console.log("Desktop Chromium acceptance passed: experiment, metrics, policy comparison and CSV download.");
+
+    const [bundleDownload] = await Promise.all([
+      desktop.waitForEvent("download"),
+      desktop.locator("#bundle-download").click()
+    ]);
+    assert.match(bundleDownload.suggestedFilename(), /^masie-[0-9a-f-]{36}-bundle\.zip$/i);
+    const [reportDownload] = await Promise.all([
+      desktop.waitForEvent("download"),
+      desktop.locator("#report-download").click()
+    ]);
+    assert.match(reportDownload.suggestedFilename(), /^masie-[0-9a-f-]{36}-report\.html$/i);
+
+    async function runPolicy(policy) {
+      await desktop.selectOption("#policy", policy);
+      await desktop.locator("#run-button").click();
+      await desktop.waitForFunction(
+        () => document.querySelector("#run-button")?.disabled === true,
+        null,
+        { timeout: 10000 }
+      );
+      await desktop.waitForFunction(
+        () => document.querySelector("#run-status")?.textContent.trim() === "COMPLETED"
+          && document.querySelector("#run-button")?.disabled === false,
+        null,
+        { timeout: 60000 }
+      );
+      const history = await desktop.evaluate(async () => await (await fetch("/api/runs?limit=25")).json());
+      const record = history.runs.find(item => item.scenario === "stress" && item.policy === policy);
+      assert.ok(record, "completed " + policy + " run must be present in history");
+      return record.id;
+    }
+
+    const noneRunId = await runPolicy("none");
+    const combinedRunId = await runPolicy("combined");
+    await desktop.selectOption("#compare-reference", noneRunId);
+    await desktop.selectOption("#compare-candidate", combinedRunId);
+    await desktop.locator("#compare-button").click();
+    await desktop.locator("#comparison-result").waitFor({ state: "visible" });
+    const comparedPairs = Number(await desktop.locator("#comparison-body tr:first-child td:nth-child(8)").textContent());
+    assert.equal(comparedPairs, 2, "comparison must use both matched replication seeds");
+    console.log("Templates, paired historical comparisons, portable bundles and HTML reports passed.");
 
     const mobile = await browser.newPage({
       viewport: { width: 390, height: 844 },

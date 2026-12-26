@@ -2,6 +2,22 @@
 
 All notable changes to MASIE are documented here.
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- Named experiment templates with validated save, update, load and delete operations.
+- Cancellation of queued/running simulations, native subprocess termination and a dedicated cancelled database state.
+- Historical experiment comparison using matched replication seeds and paired policy deltas.
+- Portable ZIP bundles with manifest, summary, original CSV and SHA-256 checksum.
+- Self-contained HTML research reports with run provenance, descriptive results, paired effects and caveats.
+- Expanded API unit tests and Chromium desktop/mobile browser acceptance for the new workflows and exports.
+
+### Changed
+
+- Bumped CMake and application version to 0.4.0.
+- Extended SQLite migrations to schema version 3.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

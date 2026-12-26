@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MASIE VERSION 0.3.0 DESCRIPTION "Multi-Agent Society and Infrastructure Simulation Environment" LANGUAGES CXX)
+project(MASIE VERSION 0.4.0 DESCRIPTION "Multi-Agent Society and Infrastructure Simulation Environment" LANGUAGES CXX)
 
 option(MASIE_BUILD_TESTS "Build the MASIE test suite" ON)
 
