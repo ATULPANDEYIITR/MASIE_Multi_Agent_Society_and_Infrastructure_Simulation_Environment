@@ -2,6 +2,23 @@
 
 All notable changes to MASIE are documented here.
 
+## [0.2.1] - 2026-12-26
+
+### Added
+
+- Strict shock and intervention enum validation and duplicate infrastructure dependency rejection.
+- Finite aggregate demand, capacity, population and allocation-weight validation.
+- Runtime overflow guards for recovery, capacity and demand modifier calculations.
+- Scale-normalized weighted allocation to avoid overflow in aggregate priority weights.
+- Strict experiment CSV validation for duplicate observations, malformed fields, identifier ranges and bounded finite metrics.
+- Regression tests for invalid enums, duplicate dependencies, arithmetic overflow and malformed experiment data.
+- CI coverage for Python 3.10 and 3.13 across Linux, macOS and Windows.
+- Security boundary and safe-use documentation.
+
+### Changed
+
+- Documented Python 3.10 as the supported minimum version.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

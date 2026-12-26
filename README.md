@@ -36,7 +36,7 @@ Random failures are controlled by a 64-bit seed. A run is reproducible with the 
 
 - CMake 3.20 or newer
 - A C++17 compiler (GCC 10+, Clang 12+ or a current MSVC toolchain recommended)
-- Python 3.9+ for the convenience launcher, tests and experiment-analysis utility
+- Python 3.10+ for the convenience launcher, tests and experiment-analysis utility
 
 No third-party C++ or Python packages are required. The project does not need API keys, credentials, a database or network access to run.
 
@@ -141,7 +141,7 @@ Monte Carlo runs are limited to 1000 replications and 10000 ticks per replicatio
     python -m unittest discover -s tests -p "test_*.py" -v
     python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
 
-The suite covers model bounds, dependency validation, seeded stochastic repeatability, policy effects, shock response, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, CSV statistics and Python binary discovery. GitHub Actions runs on Linux, macOS and Windows.
+The suite covers model bounds, enum and dependency validation, finite aggregate arithmetic, seeded stochastic repeatability, policy effects, shock response, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, malformed and duplicate CSV observations, metric bounds, identifier ranges and Python binary discovery. GitHub Actions runs on Linux, macOS and Windows with Python 3.10 and 3.13.
 
 ## Repository layout
 
@@ -175,6 +175,9 @@ MASIE is a local command-line experiment tool. There is no hosted web service or
 ## Security and responsible use
 
 - No secrets, credentials or external connections are required.
+- Scenario construction validates enum values, dependency uniqueness and finite aggregate demand/capacity before execution; runtime modifier arithmetic fails explicitly on overflow.
+- The result analyzer validates replication, seed and tick ranges, rejects duplicate observations and requires all reported metrics to be finite proportions in [0, 1].
+- See [docs/security.md](docs/security.md) for the project's security boundaries and safe-use guidance.
 - Generated experiment reports are local outputs and excluded from version control by default.
 - Document and validate assumptions before using custom scenarios.
 - Do not use uncalibrated MASIE results to direct emergency response, allocate real services or make public-safety decisions.

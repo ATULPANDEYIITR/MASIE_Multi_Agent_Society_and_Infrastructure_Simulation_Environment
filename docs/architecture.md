@@ -60,3 +60,12 @@ The uncertainty summary is descriptive. It is not a calibrated statistical confi
 ## Extension points
 
 Add scenarios in ScenarioFactory with explicit assumptions and tests. Compose new policy presets from validated intervention records. New services require updating Service, service_count, all_services, serialization and tests together. New shock and intervention types must be validated before use in the tick loop.
+
+
+## Input validation and numerical invariants
+
+The public Scenario constructor validates non-empty and unique identifiers, supported service/shock/intervention enum values, finite agent and asset parameters, unique infrastructure dependencies, valid references, and an acyclic dependency graph. It also checks that derived allocation weights and aggregated population, demand and capacity remain finite. Duplicate dependency edges are rejected instead of silently multiplying a dependency factor.
+
+The tick loop checks derived recovery, capacity, demand modifiers and aggregate metrics for floating-point overflow. Fair-allocation weights are normalized by the largest active weight before summation, preserving relative priorities while avoiding overflow in the weight total.
+
+The Python experiment analyzer validates the CSV schema, rejects duplicate columns and duplicate scenario/policy/replication/seed/tick observations, enforces the CLI's replication and tick bounds and the unsigned 64-bit seed range, and checks every modeled proportion for finiteness and the [0, 1] range. It reads rows incrementally and retains only final observations keyed by replication identity.

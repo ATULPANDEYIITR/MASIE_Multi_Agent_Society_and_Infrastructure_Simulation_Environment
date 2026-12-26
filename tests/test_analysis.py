@@ -4,7 +4,7 @@ import unittest
 from io import StringIO
 from pathlib import Path
 
-from tools.analyze_results import METRICS, analyze_file, write_summary
+from tools.analyze_results import METRICS, analyze_file, quantile, write_summary
 
 
 class ExperimentAnalysisTests(unittest.TestCase):
@@ -82,6 +82,72 @@ class ExperimentAnalysisTests(unittest.TestCase):
             self.assertEqual(conservation["paired_comparisons"], 2)
             self.assertAlmostEqual(conservation["delta_vs_none_mean"], 0.15)
             self.assertAlmostEqual(conservation["delta_vs_none_sample_sd"], 0.0707106781, places=8)
+
+    def test_rejects_metrics_outside_unit_interval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "out-of-range.csv"
+            fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+            values = [1.01, 0.6, 0.7, 0.4, 0.5, 0.6, 0.7]
+            with path.open("w", newline="", encoding="utf-8") as output:
+                writer = csv.writer(output)
+                writer.writerow(fields)
+                writer.writerow(["stress", "none", 1, 42, 1, *values])
+            with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+                analyze_file(path)
+
+    def test_rejects_non_finite_metrics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "non-finite.csv"
+            fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+            values = [float("nan"), 0.6, 0.7, 0.4, 0.5, 0.6, 0.7]
+            with path.open("w", newline="", encoding="utf-8") as output:
+                writer = csv.writer(output)
+                writer.writerow(fields)
+                writer.writerow(["stress", "none", 1, 42, 1, *values])
+            with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+                analyze_file(path)
+
+    def test_rejects_duplicate_observation_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "duplicate.csv"
+            fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+            row = ["stress", "none", 1, 42, 1, 0.5, 0.6, 0.7, 0.4, 0.5, 0.6, 0.7]
+            with path.open("w", newline="", encoding="utf-8") as output:
+                writer = csv.writer(output)
+                writer.writerow(fields)
+                writer.writerow(row)
+                writer.writerow(row)
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                analyze_file(path)
+
+    def test_rejects_invalid_replication_seed_and_tick_ranges(self):
+        fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+        metrics = [0.5] * len(METRICS)
+        for replication, seed, tick in [(0, 1, 1), (1, -1, 1), (1, 1, 10001)]:
+            with self.subTest(replication=replication, seed=seed, tick=tick):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "invalid-identifier.csv"
+                    with path.open("w", newline="", encoding="utf-8") as output:
+                        writer = csv.writer(output)
+                        writer.writerow(fields)
+                        writer.writerow(["stress", "none", replication, seed, tick, *metrics])
+                    with self.assertRaises(ValueError):
+                        analyze_file(path)
+
+    def test_rejects_extra_columns_and_invalid_quantiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "extra-fields.csv"
+            fields = ["scenario", "policy", "replication", "seed", "tick", *METRICS]
+            with path.open("w", newline="", encoding="utf-8") as output:
+                writer = csv.writer(output)
+                writer.writerow(fields)
+                writer.writerow(["stress", "none", 1, 42, 1, *([0.5] * len(METRICS)), "unexpected"])
+            with self.assertRaisesRegex(ValueError, "extra CSV fields"):
+                analyze_file(path)
+        with self.assertRaisesRegex(ValueError, "empty sample"):
+            quantile([], 0.5)
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            quantile([0.5], 1.1)
 
     def test_writes_a_csv_summary(self):
         stream = StringIO()

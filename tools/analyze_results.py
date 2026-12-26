@@ -1,4 +1,4 @@
-"""Summarize the final tick of each MASIE Monte Carlo replication."""
+"""Validate and summarize the final tick of each MASIE Monte Carlo replication."""
 
 from __future__ import annotations
 
@@ -20,21 +20,32 @@ METRICS = (
     "healthcare_level",
 )
 REQUIRED = {"scenario", "policy", "replication", "seed", "tick", *METRICS}
+MAX_REPLICATIONS = 1000
+MAX_TICKS = 10000
+MAX_SEED = (1 << 64) - 1
 
 
 def quantile(sorted_values: list[float], probability: float) -> float:
     """Return a linearly interpolated sample quantile."""
-    position = probability * (len(sorted_values) - 1)
-    lower = math.floor(position)
-    upper = math.ceil(position)
-    fraction = position - lower
-    return sorted_values[lower] + fraction * (sorted_values[upper] - sorted_values[lower])
+    if not sorted_values:
+        raise ValueError("Cannot calculate a quantile from an empty sample")
+    if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
+        raise ValueError("Quantile probability must be between 0 and 1")
+    return sorted_values[0] + (
+        probability * (len(sorted_values) - 1)
+        - math.floor(probability * (len(sorted_values) - 1))
+    ) * (
+        sorted_values[math.ceil(probability * (len(sorted_values) - 1))]
+        - sorted_values[math.floor(probability * (len(sorted_values) - 1))]
+    ) if len(sorted_values) > 1 else sorted_values[0]
 
 
 def summarize(values: list[float]) -> dict[str, float]:
     """Calculate descriptive statistics for one final-tick metric."""
     if not values:
         raise ValueError("Cannot summarize an empty metric")
+    if any(not math.isfinite(value) for value in values):
+        raise ValueError("Metric samples must all be finite")
     mean = sum(values) / len(values)
     variance = (
         sum((value - mean) ** 2 for value in values) / (len(values) - 1)
@@ -54,32 +65,75 @@ def summarize(values: list[float]) -> dict[str, float]:
 def analyze_file(path: Path) -> list[dict[str, Any]]:
     """Read a MASIE experiment CSV and summarize final observations per replication."""
     final_rows: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    with path.open("r", newline="", encoding="utf-8-sig") as source:
-        reader = csv.DictReader(source)
-        headers = set(reader.fieldnames or [])
-        missing = sorted(REQUIRED - headers)
-        if missing:
-            raise ValueError("Input is not a MASIE experiment CSV; missing columns: " + ", ".join(missing))
+    seen_observations: set[tuple[str, str, int, int, int]] = set()
 
-        for line_number, row in enumerate(reader, start=2):
-            try:
-                key = (row["scenario"], row["policy"], row["replication"], row["seed"])
-                tick = int(row["tick"])
-                parsed = {metric: float(row[metric]) for metric in METRICS}
-            except (TypeError, ValueError, KeyError) as error:
-                raise ValueError(f"Invalid data on CSV line {line_number}: {error}") from error
-            if tick < 1 or any(not math.isfinite(value) for value in parsed.values()):
-                raise ValueError(f"Invalid tick or non-finite metric on CSV line {line_number}")
-            current = final_rows.get(key)
-            if current is None or tick > current["tick"]:
-                final_rows[key] = {
-                    "scenario": key[0],
-                    "policy": key[1],
-                    "replication": key[2],
-                    "seed": key[3],
-                    "tick": tick,
-                    **parsed,
-                }
+    with path.open("r", newline="", encoding="utf-8-sig") as source:
+        try:
+            reader = csv.DictReader(source, strict=True)
+            fieldnames = reader.fieldnames or []
+            if len(fieldnames) != len(set(fieldnames)):
+                raise ValueError("Input CSV contains duplicate column names")
+            missing = sorted(REQUIRED - set(fieldnames))
+            if missing:
+                raise ValueError(
+                    "Input is not a MASIE experiment CSV; missing columns: " + ", ".join(missing)
+                )
+
+            for line_number, row in enumerate(reader, start=2):
+                if None in row:
+                    raise ValueError(f"Unexpected extra CSV fields on line {line_number}")
+
+                scenario = row.get("scenario")
+                policy = row.get("policy")
+                if not scenario or not scenario.strip() or not policy or not policy.strip():
+                    raise ValueError(f"Scenario and policy must be non-empty on CSV line {line_number}")
+
+                try:
+                    replication = int(row["replication"])
+                    seed = int(row["seed"])
+                    tick = int(row["tick"])
+                    parsed = {metric: float(row[metric]) for metric in METRICS}
+                except (TypeError, ValueError, KeyError, OverflowError) as error:
+                    raise ValueError(f"Invalid data on CSV line {line_number}: {error}") from error
+
+                if not 1 <= replication <= MAX_REPLICATIONS:
+                    raise ValueError(
+                        f"Replication must be between 1 and {MAX_REPLICATIONS} on CSV line {line_number}"
+                    )
+                if not 0 <= seed <= MAX_SEED:
+                    raise ValueError(f"Seed must be an unsigned 64-bit integer on CSV line {line_number}")
+                if not 1 <= tick <= MAX_TICKS:
+                    raise ValueError(
+                        f"Tick must be between 1 and {MAX_TICKS} on CSV line {line_number}"
+                    )
+                for metric, value in parsed.items():
+                    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                        raise ValueError(
+                            f"Metric '{metric}' must be finite and between 0 and 1 "
+                            f"on CSV line {line_number}"
+                        )
+
+                observation_key = (scenario, policy, replication, seed, tick)
+                if observation_key in seen_observations:
+                    raise ValueError(
+                        "Duplicate scenario/policy/replication/seed/tick observation "
+                        f"on CSV line {line_number}"
+                    )
+                seen_observations.add(observation_key)
+
+                key = (scenario, policy, str(replication), str(seed))
+                current = final_rows.get(key)
+                if current is None or tick > current["tick"]:
+                    final_rows[key] = {
+                        "scenario": scenario,
+                        "policy": policy,
+                        "replication": str(replication),
+                        "seed": str(seed),
+                        "tick": tick,
+                        **parsed,
+                    }
+        except csv.Error as error:
+            raise ValueError(f"Malformed CSV input: {error}") from error
 
     if not final_rows:
         raise ValueError("The experiment CSV has no data rows")
