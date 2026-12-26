@@ -14,9 +14,13 @@ async function main() {
 
     await desktop.fill("#template-name", "CI stress matrix");
     await desktop.locator("#save-template-button").click();
-    await desktop.waitForFunction(() => document.querySelectorAll("#template-select option").length >= 1);
+    await desktop.waitForFunction(
+      () => [...document.querySelectorAll("#template-select option")].some(option => option.textContent === "CI stress matrix"),
+      null,
+      { timeout: 10000 }
+    );
     assert.equal(await desktop.locator("#template-select option").count(), 1);
-    await desktop.selectOption("#template-select", { index: 0 });
+    await desktop.selectOption("#template-select", { label: "CI stress matrix" });
     await desktop.locator("#load-template-button").click();
 
     await desktop.selectOption("#scenario", "stress");
@@ -61,7 +65,13 @@ async function main() {
       await desktop.selectOption("#policy", policy);
       await desktop.locator("#run-button").click();
       await desktop.waitForFunction(
-        () => document.querySelector("#run-status")?.textContent.trim() === "COMPLETED",
+        () => document.querySelector("#run-button")?.disabled === true,
+        null,
+        { timeout: 10000 }
+      );
+      await desktop.waitForFunction(
+        () => document.querySelector("#run-status")?.textContent.trim() === "COMPLETED"
+          && document.querySelector("#run-button")?.disabled === false,
         null,
         { timeout: 60000 }
       );
