@@ -3,6 +3,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -135,6 +136,34 @@ void test_invalid_inputs_are_rejected() {
     auto invalid_asset_service = masie::ScenarioFactory::create("baseline");
     invalid_asset_service.assets.front().service = static_cast<masie::Service>(99);
     expect_throws([&] { masie::Simulation bad(invalid_asset_service); }, "unknown asset service enum values are rejected");
+
+    auto invalid_shock_type = masie::ScenarioFactory::create("baseline");
+    invalid_shock_type.shocks.push_back(
+        {"invalid-shock-type", static_cast<masie::ShockType>(99), "electricity", 1, 2, 0.1});
+    expect_throws([&] { masie::Simulation bad(invalid_shock_type); }, "unknown shock enum values are rejected");
+
+    auto invalid_intervention_type = masie::ScenarioFactory::create("baseline");
+    invalid_intervention_type.interventions.push_back(
+        {"invalid-intervention-type", static_cast<masie::InterventionType>(99), "power-grid", 1, 2, 0.1});
+    expect_throws([&] { masie::Simulation bad(invalid_intervention_type); }, "unknown intervention enum values are rejected");
+
+    auto duplicate_dependency = masie::ScenarioFactory::create("baseline");
+    duplicate_dependency.assets[2].depends_on.push_back("power-grid");
+    expect_throws([&] { masie::Simulation bad(duplicate_dependency); }, "duplicate infrastructure dependencies are rejected");
+
+    auto overflowing_demand = masie::ScenarioFactory::create("baseline");
+    overflowing_demand.agents.front().population = std::numeric_limits<double>::max();
+    overflowing_demand.agents.front().per_capita_demand[masie::Service::Electricity] = 2.0;
+    expect_throws([&] { masie::Simulation bad(overflowing_demand); }, "non-finite aggregate demand is rejected");
+
+    auto overflowing_weight = masie::ScenarioFactory::create("baseline");
+    overflowing_weight.agents.front().priority = std::numeric_limits<double>::max();
+    expect_throws([&] { masie::Simulation bad(overflowing_weight); }, "non-finite allocation weights are rejected");
+
+    auto overflowing_capacity = masie::ScenarioFactory::create("baseline");
+    overflowing_capacity.assets[0].capacity = std::numeric_limits<double>::max();
+    overflowing_capacity.assets[1].capacity = std::numeric_limits<double>::max();
+    expect_throws([&] { masie::Simulation bad(overflowing_capacity); }, "non-finite aggregate capacity is rejected");
 
     auto bad_reference = masie::ScenarioFactory::create("baseline");
     bad_reference.assets.front().depends_on.push_back("missing-asset");

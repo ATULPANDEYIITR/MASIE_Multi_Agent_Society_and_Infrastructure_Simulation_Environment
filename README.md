@@ -17,7 +17,8 @@ MASIE models aggregated community and economic groups as agents, essential-servi
 - Allocates constrained services with weighted max-min fairness.
 - Tracks service levels, wellbeing and trust at every tick.
 - Exports replication-aware CSV time series and includes a Python experiment-analysis utility.
-- Builds on C++17 and the standard library, with CMake and a Python build launcher.
+- Includes MASIE Experiment Studio, an optional browser-based local app for experiment execution, SQLite history, charts and CSV downloads.
+- Builds on C++17 and the Python standard library, with CMake and Docker Compose deployment.
 
 ## Scenario gallery
 
@@ -36,9 +37,9 @@ Random failures are controlled by a 64-bit seed. A run is reproducible with the 
 
 - CMake 3.20 or newer
 - A C++17 compiler (GCC 10+, Clang 12+ or a current MSVC toolchain recommended)
-- Python 3.9+ for the convenience launcher, tests and experiment-analysis utility
+- Python 3.10+ for the convenience launcher, tests and experiment-analysis utility
 
-No third-party C++ or Python packages are required. The project does not need API keys, credentials, a database or network access to run.
+No third-party C++ or Python packages are required. The simulator and CLI do not need API keys, credentials, a database or network access. The optional browser app uses Python's built-in HTTP server and SQLite modules for local experiment history.
 
 ### Build with CMake
 
@@ -58,6 +59,18 @@ On Windows, the executable is typically build/Release/masie.exe when using a mul
 To use a custom build directory:
 
     python main.py --build-dir build/debug --config Debug --scenario recovery --ticks 25
+
+### Launch the browser application
+
+MASIE Experiment Studio provides a browser interface for configuring runs, tracking completion, reviewing descriptive metrics and retrieving the original CSV export. It builds the native simulator automatically the first time it starts:
+
+    python app.py
+
+Open http://127.0.0.1:8765 in your browser. Use --build-dir, --config, --data-dir and --port to customize the local setup:
+
+    python app.py --build-dir build --config Release --data-dir data --port 8765
+
+The app stores its SQLite catalog and CSV exports in data/ by default. It runs one experiment at a time and applies application limits of 1,000 ticks and 100 replications per request. The native CLI retains its separate limits of 10,000 ticks and 1,000 replications. The [user guide](docs/user-guide.md) explains configuration, scenarios, metrics, policy comparisons and CSV exports; the [deployment guide](docs/deployment.md) covers native and Docker installation.
 
 ### Run a policy experiment
 
@@ -139,23 +152,34 @@ Monte Carlo runs are limited to 1000 replications and 10000 ticks per replicatio
     cmake --build build --config Release --parallel
     ctest --test-dir build -C Release --output-on-failure
     python -m unittest discover -s tests -p "test_*.py" -v
-    python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
+    python -m py_compile app.py main.py masie_app/__init__.py masie_app/service.py masie_app/server.py tests/test_app.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
 
-The suite covers model bounds, dependency validation, seeded stochastic repeatability, policy effects, shock response, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, CSV statistics and Python binary discovery. GitHub Actions runs on Linux, macOS and Windows.
+The suite covers model bounds, enum and dependency validation, finite aggregate arithmetic, seeded stochastic repeatability, policy effects, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, malformed and duplicate CSV observations, metric bounds, identifier ranges, Python binary discovery, local HTTP security checks, run persistence, asynchronous execution and CSV exports. The Docker CI job also exercises the rendered application in headless Chromium at desktop and mobile viewport sizes, submits a policy-matrix experiment, checks paired results and downloads its CSV. GitHub Actions runs on Linux, macOS and Windows with Python 3.10 and 3.13.
 
 ## Repository layout
 
     .
     ├── .github/workflows/ci.yml
+    ├── masie_app/
+    │   ├── server.py
+    │   └── service.py
+    ├── web/
+    │   ├── index.html
+    │   ├── app.js
+    │   └── styles.css
     ├── docs/
     │   ├── architecture.md
-    │   └── model-assumptions.md
+    │   ├── deployment.md
+    │   ├── model-assumptions.md
+    │   ├── security.md
+    │   └── user-guide.md
     ├── include/masie/simulation.hpp
     ├── src/
     │   ├── main.cpp
     │   └── simulation.cpp
     ├── tests/
     │   ├── test_analysis.py
+    │   ├── test_app.py
     │   ├── test_launcher.py
     │   └── test_simulation.cpp
     ├── tools/
@@ -165,16 +189,42 @@ The suite covers model bounds, dependency validation, seeded stochastic repeatab
     ├── CHANGELOG.md
     ├── PLAN.md
     ├── PROGRESS.md
+    ├── app.py
     ├── main.py
+    ├── Dockerfile
+    ├── docker-compose.yml
     └── README.md
 
 ## Deployment
 
-MASIE is a local command-line experiment tool. There is no hosted web service or production deployment target in the current scope. Build the executable for the target operating system and run experiments locally. CI validates compilation and tests; it does not publish binaries or deploy infrastructure.
+MASIE is a local research application, not a hosted multi-user service. For a native installation, run python app.py; it builds the C++ simulator and starts the local browser app on 127.0.0.1:8765. SQLite history and CSV exports remain in the selected data directory.
+
+#### Docker Compose deployment
+
+Docker is optional. From the repository root:
+
+    docker compose up --build -d
+    docker compose ps
+    docker compose logs -f masie
+
+Open http://127.0.0.1:8765. The Compose file publishes the service only on the host loopback interface, runs the container as a non-root user, drops Linux capabilities, enables a read-only container root filesystem, and persists application data in the masie-data volume.
+
+Stop the app without deleting saved experiments:
+
+    docker compose down
+
+To delete the saved local history and exports as well, explicitly remove the named volume:
+
+    docker compose down --volumes
+
+The container's internal listener binds to 0.0.0.0 so Docker port forwarding works. Do not change the host port publication to a public interface: the application has no remote-user authentication and is designed for a trusted local workstation. This is a local application deployment, not a hardened public internet service.
 
 ## Security and responsible use
 
 - No secrets, credentials or external connections are required.
+- Scenario construction validates enum values, dependency uniqueness and finite aggregate demand/capacity before execution; runtime modifier arithmetic fails explicitly on overflow.
+- The result analyzer validates replication, seed and tick ranges, rejects duplicate observations and requires all reported metrics to be finite proportions in [0, 1].
+- See [docs/security.md](docs/security.md) for the project's security boundaries and safe-use guidance.
 - Generated experiment reports are local outputs and excluded from version control by default.
 - Document and validate assumptions before using custom scenarios.
 - Do not use uncalibrated MASIE results to direct emergency response, allocate real services or make public-safety decisions.

@@ -1,0 +1,270 @@
+import csv
+import http.client
+import json
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from masie_app.server import create_server
+from masie_app.service import ApplicationService, validate_run_request
+
+
+class ExperimentStudioTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.temp.name) / "data"
+        self.started = threading.Event()
+        self.release_runner = threading.Event()
+        self.block_runner = False
+        self.server = create_server(
+            Path(self.temp.name) / "masie",
+            self.data_dir,
+            port=0,
+            runner=self.fake_runner,
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_address[1]
+        self.origin = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self):
+        self.release_runner.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.temp.cleanup()
+
+    def fake_runner(self, binary, arguments, timeout):
+        if self.block_runner:
+            self.started.set()
+            self.release_runner.wait(timeout=3)
+
+        scenario = arguments[arguments.index("--scenario") + 1]
+        policy = arguments[arguments.index("--policy") + 1]
+        ticks = int(arguments[arguments.index("--ticks") + 1])
+        replications = int(arguments[arguments.index("--replications") + 1])
+        seed = int(arguments[arguments.index("--seed") + 1])
+        output = Path(arguments[arguments.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        policies = ["none", "conservation", "microgrid", "combined"] if policy == "all" else [policy]
+
+        with output.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                "scenario", "policy", "replication", "seed", "tick",
+                "average_wellbeing", "average_trust", "service_level",
+                "total_demand", "total_served", "electricity_level",
+                "water_level", "mobility_level", "healthcare_level",
+            ])
+            for selected_policy in policies:
+                for replication in range(1, replications + 1):
+                    for tick in range(1, ticks + 1):
+                        writer.writerow([
+                            scenario, selected_policy, replication, seed + replication - 1, tick,
+                            0.72, 0.68, 0.75, 100.0, 75.0, 0.8, 0.7, 0.9, 0.6,
+                        ])
+        return subprocess.CompletedProcess(arguments, 0, "simulation complete", "")
+
+    def request(self, method, path, payload=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        request_headers = dict(headers or {})
+        body = None
+        if payload is not None:
+            body = json.dumps(payload)
+            request_headers.setdefault("Content-Type", "application/json")
+        connection.request(method, path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        raw = response.read()
+        result_headers = dict(response.getheaders())
+        status = response.status
+        connection.close()
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            decoded = raw.decode("utf-8", errors="replace")
+        return status, decoded, result_headers
+
+    def post_run(self, payload):
+        return self.request(
+            "POST",
+            "/api/runs",
+            payload,
+            {"Origin": self.origin},
+        )
+
+    def wait_for_run(self, run_id, timeout=3):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            status, record, _ = self.request("GET", f"/api/runs/{run_id}")
+            if status == 200 and record["status"] in {"completed", "failed"}:
+                return record
+            time.sleep(0.02)
+        self.fail("Experiment did not reach a terminal state before the test timeout.")
+
+    def test_run_request_validation_and_defaults(self):
+        self.assertEqual(
+            validate_run_request({}),
+            {"scenario": "baseline", "policy": "none", "ticks": 30, "replications": 50, "seed": 42},
+        )
+        with self.assertRaisesRegex(ValueError, "Choose one of"):
+            validate_run_request({"scenario": "unknown"})
+        with self.assertRaisesRegex(ValueError, "integer"):
+            validate_run_request({"ticks": True})
+        with self.assertRaisesRegex(ValueError, "between 1 and 1000"):
+            validate_run_request({"ticks": 2001})
+        with self.assertRaisesRegex(ValueError, "Unsupported request fields"):
+            validate_run_request({"scenario": "stress", "output": "../../unsafe.csv"})
+        with self.assertRaisesRegex(ValueError, "unsigned 64-bit range"):
+            validate_run_request({"seed": (1 << 64) - 1, "replications": 2})
+
+    def test_health_and_metadata_endpoints(self):
+        status, health, headers = self.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["status"], "ok")
+        self.assertIn("Content-Security-Policy", headers)
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+        status, metadata, _ = self.request("GET", "/api/meta")
+        self.assertEqual(status, 200)
+        self.assertEqual(metadata["name"], "MASIE Experiment Studio")
+        self.assertIn("stress", metadata["scenarios"])
+        self.assertIn("all", metadata["policies"])
+
+    def test_serves_browser_application_assets(self):
+        for path, expected in [
+            ("/", "MASIE Experiment Studio"),
+            ("/app.js", "startExperiment"),
+            ("/styles.css", "--page"),
+            ("/favicon.svg", "<svg"),
+        ]:
+            with self.subTest(path=path):
+                status, body, headers = self.request("GET", path)
+                self.assertEqual(status, 200)
+                self.assertIn(expected, body)
+                self.assertIn("Content-Security-Policy", headers)
+
+    def test_accepts_matching_origin_through_a_forwarded_host_port(self):
+        forwarded_origin = "http://127.0.0.1:18765"
+        status, health, _ = self.request(
+            "GET",
+            "/api/health",
+            headers={"Host": "127.0.0.1:18765", "Origin": forwarded_origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(health["status"], "ok")
+
+    def test_rejects_foreign_host_and_cross_origin_post(self):
+        status, body, _ = self.request("GET", "/api/meta", headers={"Host": "attacker.example"})
+        self.assertEqual(status, 403)
+        status, body, _ = self.request(
+            "POST",
+            "/api/runs",
+            {"scenario": "baseline"},
+            {"Origin": f"http://attacker.example:{self.port}"},
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("local browser origin", body["error"])
+
+    def test_rejects_state_change_without_an_origin_header(self):
+        status, body, _ = self.request(
+            "POST",
+            "/api/runs",
+            {"scenario": "baseline"},
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("local browser origin", body["error"])
+
+    def test_rejects_invalid_content_type_and_request(self):
+        status, body, _ = self.request(
+            "POST", "/api/runs", {"scenario": "baseline"}, {"Origin": self.origin, "Content-Type": "text/plain"}
+        )
+        self.assertEqual(status, 400)
+        status, body, _ = self.post_run({"scenario": "invalid"})
+        self.assertEqual(status, 400)
+        self.assertIn("Choose one of", body["error"])
+
+    def test_experiment_completes_persists_and_exports_csv(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 4, "replications": 3, "seed": 2026
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        self.assertEqual(record["status"], "completed")
+        self.assertEqual(record["exit_code"], 0)
+        self.assertEqual(record["summary"]["final_tick"], 4)
+        self.assertEqual(record["summary"]["replications"], 3)
+        service = next(
+            row for row in record["summary"]["metrics"]
+            if row["metric"] == "service_level"
+        )
+        self.assertAlmostEqual(service["mean"], 0.75)
+
+        status, history, _ = self.request("GET", "/api/runs?limit=10")
+        self.assertEqual(status, 200)
+        self.assertEqual(history["runs"][0]["id"], accepted["id"])
+
+        status, csv_body, headers = self.request("GET", f"/api/runs/{accepted['id']}/csv")
+        self.assertEqual(status, 200)
+        self.assertIn("text/csv", headers["Content-Type"])
+        self.assertIn("scenario,policy,replication,seed,tick", csv_body)
+        self.assertTrue(self.server.application.export_path(accepted["id"]).is_file())
+
+    def test_policy_matrix_is_summarized_as_four_matched_policies(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "all", "ticks": 2, "replications": 2, "seed": 33
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        self.assertEqual(record["status"], "completed")
+        policies = {
+            row["policy"] for row in record["summary"]["metrics"]
+        }
+        self.assertEqual(policies, {"none", "conservation", "microgrid", "combined"})
+        conservation = next(
+            row for row in record["summary"]["metrics"]
+            if row["policy"] == "conservation" and row["metric"] == "service_level"
+        )
+        self.assertEqual(conservation["paired_comparisons"], 2)
+        self.assertAlmostEqual(conservation["delta_vs_none_mean"], 0.0)
+
+    def test_only_one_experiment_can_run_at_a_time(self):
+        self.block_runner = True
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 1
+        })
+        self.assertEqual(status, 202)
+        self.assertTrue(self.started.wait(timeout=2))
+        status, conflict, _ = self.post_run({"scenario": "growth"})
+        self.assertEqual(status, 409)
+        self.assertIn("Another experiment is running", conflict["error"])
+        self.release_runner.set()
+        self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+
+    def test_csv_export_is_not_available_for_unknown_runs(self):
+        status, body, _ = self.request("GET", "/api/runs/00000000-0000-0000-0000-000000000000/csv")
+        self.assertEqual(status, 404)
+        self.assertIn("not available", body["error"])
+
+    def test_application_restart_marks_interrupted_runs_failed(self):
+        application = self.server.application
+        run_id = "9b99cb4d-5fd3-45d4-989f-63f0d8ee5d21"
+        with application._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO runs (id, scenario, policy, ticks, replications, seed, status, created_at)
+                VALUES (?, 'baseline', 'none', 3, 1, '1', 'running', '2026-01-01T00:00:00+00:00')
+                """,
+                (run_id,),
+            )
+        restarted = ApplicationService(Path(self.temp.name) / "masie", self.data_dir, runner=self.fake_runner)
+        record = restarted.get_run(run_id)
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("restarted", record["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

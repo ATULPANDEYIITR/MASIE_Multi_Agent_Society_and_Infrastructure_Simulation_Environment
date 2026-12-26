@@ -1,0 +1,69 @@
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+
+const baseUrl = process.env.MASIE_BASE_URL || "http://127.0.0.1:18765";
+
+async function main() {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const desktop = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await desktop.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    assert.match(await desktop.title(), /MASIE Experiment Studio/);
+    await desktop.locator("#builder-title").waitFor({ state: "visible" });
+    await desktop.locator("#history-title").waitFor({ state: "visible" });
+
+    await desktop.selectOption("#scenario", "stress");
+    await desktop.selectOption("#policy", "all");
+    await desktop.fill("#ticks", "3");
+    await desktop.fill("#replications", "2");
+    await desktop.fill("#seed", "2026");
+    await desktop.locator("#run-button").click();
+
+    await desktop.waitForFunction(
+      () => document.querySelector("#run-status")?.textContent.trim() === "COMPLETED",
+      null,
+      { timeout: 60000 }
+    );
+    await desktop.locator("#run-details").waitFor({ state: "visible" });
+    assert.notEqual(await desktop.locator("#metric-service").textContent(), "—");
+    assert.equal(await desktop.locator("#chart-policy option").count(), 4);
+    await desktop.selectOption("#chart-policy", "conservation");
+    const pairedCount = Number(await desktop.locator("#summary-table tr:first-child td:nth-child(7)").textContent());
+    assert.equal(pairedCount, 2, "policy chart must expose both matched control replications");
+    assert.ok(await desktop.locator("#metrics-chart").evaluate(canvas => canvas.width > 0));
+
+    const [download] = await Promise.all([
+      desktop.waitForEvent("download"),
+      desktop.locator("#csv-download").click()
+    ]);
+    assert.match(download.suggestedFilename(), /^masie-[0-9a-f-]{36}\.csv$/i);
+    console.log("Desktop Chromium acceptance passed: experiment, metrics, policy comparison and CSV download.");
+
+    const mobile = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      isMobile: true,
+      hasTouch: true
+    });
+    await mobile.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    await mobile.locator("#builder-title").waitFor({ state: "visible" });
+    await mobile.locator("#run-button").waitFor({ state: "visible" });
+    await mobile.locator("#history-title").waitFor({ state: "visible" });
+    const dimensions = await mobile.evaluate(() => ({
+      viewport: window.innerWidth,
+      document: document.documentElement.scrollWidth,
+      builder: document.querySelector(".builder-panel").getBoundingClientRect().width,
+      overview: document.querySelector(".overview-panel").getBoundingClientRect().width
+    }));
+    assert.ok(dimensions.document <= dimensions.viewport + 1, "mobile page has horizontal overflow: " + JSON.stringify(dimensions));
+    assert.ok(dimensions.builder > 0 && dimensions.overview > 0);
+    console.log("Mobile Chromium acceptance passed:", JSON.stringify(dimensions));
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

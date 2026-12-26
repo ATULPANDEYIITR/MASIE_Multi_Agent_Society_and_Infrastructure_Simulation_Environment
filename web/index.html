@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Run reproducible multi-agent infrastructure experiments and inspect resilience outcomes locally.">
+  <title>MASIE Experiment Studio</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MASIE Experiment Studio home">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <span><strong>MASIE</strong><small>EXPERIMENT STUDIO</small></span>
+    </a>
+    <div class="topbar-right">
+      <span class="local-indicator"><span></span> LOCAL WORKSPACE</span>
+      <span id="version-label" class="version-label">v0.3.0</span>
+    </div>
+  </header>
+  <main id="main-content" class="page-shell">
+    <section class="intro">
+      <div>
+        <p class="eyebrow">AGENT-BASED MODELLING / INFRASTRUCTURE RESILIENCE</p>
+        <h1>Model the system.<br><span>Understand the shock.</span></h1>
+        <p class="intro-copy">Configure a reproducible experiment, run the MASIE simulation engine, and inspect service availability, community wellbeing, and policy outcomes.</p>
+      </div>
+      <div class="intro-note">
+        <span class="note-icon" aria-hidden="true">◎</span>
+        <div><strong>Research environment</strong><small>Illustrative scenarios, not operational forecasts.</small></div>
+      </div>
+    </section>
+    <div id="global-alert" class="alert" role="alert" hidden></div>
+    <section class="workspace-grid" aria-label="Experiment workspace">
+      <section class="panel builder-panel" aria-labelledby="builder-title">
+        <div class="panel-heading">
+          <div><p class="eyebrow">01 / CONFIGURE</p><h2 id="builder-title">Experiment builder</h2></div>
+          <span class="step-chip">NEW RUN</span>
+        </div>
+        <form id="experiment-form">
+          <label for="scenario">Scenario</label>
+          <select id="scenario" name="scenario" required>
+            <option value="baseline">Baseline</option>
+            <option value="growth">Growth</option>
+            <option value="stress">Compound stress</option>
+            <option value="recovery">Recovery</option>
+          </select>
+          <p id="scenario-description" class="field-help">A balanced regional system with essential services and moderate capacity constraints.</p>
+          <label for="policy">Resilience policy</label>
+          <select id="policy" name="policy" required>
+            <option value="none">No intervention</option>
+            <option value="conservation">Conservation</option>
+            <option value="microgrid">Microgrid and recovery</option>
+            <option value="combined">Combined interventions</option>
+            <option value="all">Compare all policies</option>
+          </select>
+          <div class="form-row">
+            <div><label for="ticks">Simulation ticks</label><input id="ticks" name="ticks" type="number" min="1" max="1000" value="30" required></div>
+            <div><label for="replications">Replications</label><input id="replications" name="replications" type="number" min="1" max="100" value="50" required></div>
+          </div>
+          <label for="seed">Base random seed</label>
+          <input id="seed" name="seed" type="number" min="0" max="9007199254740991" value="2026" step="1" required>
+          <p class="field-help">Each replication uses the next consecutive seed. The same inputs reproduce the same run within a compatible model/runtime.</p>
+          <div class="run-estimate">
+            <span class="estimate-mark" aria-hidden="true">↗</span>
+            <p><strong>Local compute</strong><small>Only one experiment runs at a time. Larger replication counts take longer.</small></p>
+          </div>
+          <button id="run-button" class="primary-button" type="submit"><span aria-hidden="true">▶</span> Run experiment</button>
+          <p class="form-footnote">Runs are stored in the local application database. Nothing is uploaded.</p>
+        </form>
+      </section>
+      <section class="panel overview-panel" aria-labelledby="overview-title">
+        <div class="panel-heading">
+          <div><p class="eyebrow">02 / MONITOR</p><h2 id="overview-title">Experiment overview</h2></div>
+          <span id="run-status" class="status-pill status-idle">READY</span>
+        </div>
+        <div id="empty-state" class="empty-state">
+          <div class="empty-orbit" aria-hidden="true"><span>MASIE</span></div>
+          <h3>Your next experiment starts here</h3>
+          <p>Choose a scenario and policy, then run an experiment. Its summary and original CSV will appear here.</p>
+        </div>
+        <div id="run-details" hidden>
+          <div class="run-meta">
+            <div><span>SCENARIO</span><strong id="detail-scenario">—</strong></div>
+            <div><span>POLICY</span><strong id="detail-policy">—</strong></div>
+            <div><span>REPLICATIONS</span><strong id="detail-replications">—</strong></div>
+            <div><span>FINAL TICK</span><strong id="detail-tick">—</strong></div>
+          </div>
+          <div class="metric-cards">
+            <article class="metric-card"><span>Service level</span><strong id="metric-service">—</strong><small>All modeled services</small></article>
+            <article class="metric-card"><span>Community wellbeing</span><strong id="metric-wellbeing">—</strong><small>Population-weighted</small></article>
+            <article class="metric-card"><span>Social trust</span><strong id="metric-trust">—</strong><small>Population-weighted</small></article>
+          </div>
+          <div class="chart-heading">
+            <div><h3>Service performance</h3><p>Mean final-tick result across replications</p></div>
+            <label class="compact-select" for="chart-policy">Policy <select id="chart-policy" aria-label="Policy displayed in chart"></select></label>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="metrics-chart" width="760" height="300" role="img" aria-label="Bar chart showing mean service level, wellbeing, trust, electricity, water, mobility and healthcare availability."></canvas>
+          </div>
+          <div class="summary-table-wrap">
+            <table>
+              <thead><tr><th>Metric</th><th>Mean</th><th>Sample SD</th><th>5th percentile</th><th>95th percentile</th><th>Paired Δ vs none</th><th>Paired n</th></tr></thead>
+              <tbody id="summary-table"></tbody>
+            </table>
+          </div>
+          <div class="export-row">
+            <span id="run-id-label" class="run-id"></span>
+            <a id="csv-download" class="secondary-button" href="#" hidden>↓ Download experiment CSV</a>
+          </div>
+        </div>
+      </section>
+    </section>
+    <section class="panel history-panel" aria-labelledby="history-title">
+      <div class="panel-heading">
+        <div><p class="eyebrow">03 / REVIEW</p><h2 id="history-title">Experiment history</h2></div>
+        <button id="refresh-history" class="text-button" type="button">↻ Refresh</button>
+      </div>
+      <div class="table-scroll">
+        <table class="history-table">
+          <thead><tr><th>Experiment</th><th>Scenario</th><th>Policy</th><th>Replications</th><th>Created</th><th>Status</th><th></th></tr></thead>
+          <tbody id="history-body"><tr><td colspan="7" class="table-empty">Loading local experiment history…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="history-footnote">History is stored on this computer in the MASIE application data directory.</p>
+    </section>
+    <footer class="app-footer">
+      <span>MASIE EXPERIMENT STUDIO <span id="footer-version">v0.3.0</span></span>
+      <span>LOCAL FIRST · REPRODUCIBLE · OPEN RESEARCH TOOLING</span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -12,11 +12,12 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build and test (${{ matrix.os }})
+    name: Build and test (${{ matrix.os }}, Python ${{ matrix.python-version }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -28,7 +29,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js for browser syntax checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMASIE_BUILD_TESTS=ON
@@ -42,5 +48,99 @@ jobs:
       - name: Run Python launcher and analytics tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Check browser JavaScript syntax
+        run: node --check web/app.js
+
       - name: Check Python syntax
-        run: python -m py_compile main.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
+        run: python -m py_compile app.py main.py masie_app/__init__.py masie_app/service.py masie_app/server.py tests/test_app.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
+
+  container-smoke:
+    name: Build and smoke-test Docker application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js for Chromium browser acceptance
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      - name: Build container image
+        run: docker build --tag masie-experiment-studio:ci .
+
+      - name: Start container
+        run: docker run --detach --name masie-app-ci --publish 127.0.0.1:18765:8765 --volume masie-app-ci-data:/data masie-experiment-studio:ci
+
+      - name: Verify browser API and complete a native simulation
+        run: |
+          python - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          base = "http://127.0.0.1:18765"
+          deadline = time.monotonic() + 45
+          while True:
+              try:
+                  with urllib.request.urlopen(base + "/api/health", timeout=3) as response:
+                      health = json.loads(response.read().decode("utf-8"))
+                  if health.get("status") == "ok":
+                      break
+              except Exception:
+                  if time.monotonic() >= deadline:
+                      raise
+                  time.sleep(1)
+
+          payload = json.dumps({
+              "scenario": "baseline",
+              "policy": "none",
+              "ticks": 3,
+              "replications": 2,
+              "seed": 42
+          }).encode("utf-8")
+          request = urllib.request.Request(
+              base + "/api/runs",
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "Origin": base
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=10) as response:
+              accepted = json.loads(response.read().decode("utf-8"))
+          run_id = accepted["id"]
+
+          deadline = time.monotonic() + 60
+          while time.monotonic() < deadline:
+              with urllib.request.urlopen(base + "/api/runs/" + run_id, timeout=5) as response:
+                  record = json.loads(response.read().decode("utf-8"))
+              if record["status"] == "completed":
+                  break
+              if record["status"] == "failed":
+                  raise RuntimeError(record.get("error", "Container simulation failed"))
+              time.sleep(1)
+          else:
+              raise TimeoutError("Container experiment did not complete")
+
+          assert record["summary"]["replications"] == 2
+          with urllib.request.urlopen(base + "/api/runs/" + run_id + "/csv", timeout=5) as response:
+              csv_data = response.read().decode("utf-8")
+          assert "scenario,policy,replication,seed,tick" in csv_data
+          print("Docker application smoke test passed:", run_id)
+          PY
+
+      - name: Verify desktop and mobile browser workflows
+        env:
+          MASIE_BASE_URL: http://127.0.0.1:18765
+        run: node tests/browser_smoke.cjs
+
+      - name: Remove test container
+        if: always()
+        run: docker rm --force masie-app-ci

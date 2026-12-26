@@ -49,9 +49,16 @@ std::vector<double> allocate_weighted_fairly(const std::vector<double>& demands,
 
     double remaining = std::max(0.0, capacity);
     while (!active.empty() && remaining > epsilon) {
+        double maximum_weight = 0.0;
+        for (const auto i : active) {
+            maximum_weight = std::max(maximum_weight, weights[i]);
+        }
+        if (maximum_weight <= 0.0) {
+            break;
+        }
         double total_weight = 0.0;
         for (const auto i : active) {
-            total_weight += weights[i];
+            total_weight += weights[i] / maximum_weight;
         }
         if (total_weight <= epsilon) {
             break;
@@ -63,7 +70,7 @@ std::vector<double> allocate_weighted_fairly(const std::vector<double>& demands,
         bool capped_group_found = false;
         for (const auto i : active) {
             const double unmet = std::max(0.0, demands[i] - allocations[i]);
-            const double proposed = available_at_start * weights[i] / total_weight;
+            const double proposed = available_at_start * (weights[i] / maximum_weight) / total_weight;
             if (proposed + epsilon >= unmet) {
                 allocations[i] += unmet;
                 remaining = std::max(0.0, remaining - unmet);
@@ -76,7 +83,7 @@ std::vector<double> allocate_weighted_fairly(const std::vector<double>& demands,
         if (!capped_group_found) {
             for (const auto i : active) {
                 const double unmet = std::max(0.0, demands[i] - allocations[i]);
-                const double share = available_at_start * weights[i] / total_weight;
+                const double share = available_at_start * (weights[i] / maximum_weight) / total_weight;
                 allocations[i] += std::min(unmet, share);
             }
             break;
@@ -239,6 +246,9 @@ void Simulation::validate_and_index() {
     }
 
     std::unordered_set<std::string> agent_ids;
+    std::array<double, service_count> aggregate_demand{};
+    std::array<double, service_count> aggregate_capacity{};
+    double aggregate_population = 0.0;
     for (const auto& agent : scenario_.agents) {
         if (agent.id.empty() || !agent_ids.insert(agent.id).second) {
             throw std::invalid_argument("Agent identifiers must be non-empty and unique");
@@ -249,8 +259,17 @@ void Simulation::validate_and_index() {
         if (!finite(agent.population) || agent.population <= 0.0) {
             throw std::invalid_argument("Agent '" + agent.id + "' population must be finite and greater than zero");
         }
+        aggregate_population += agent.population;
+        if (!finite(aggregate_population)) {
+            throw std::invalid_argument("Aggregate population must remain finite");
+        }
         if (!finite(agent.priority) || agent.priority <= 0.0) {
             throw std::invalid_argument("Agent '" + agent.id + "' priority must be finite and greater than zero");
+        }
+        const double allocation_weight = agent.priority * (1.0 + agent.vulnerability) *
+                                         (1.0 + 0.5 * (1.0 - agent.resilience));
+        if (!finite(allocation_weight) || allocation_weight <= 0.0) {
+            throw std::invalid_argument("Agent '" + agent.id + "' produces an invalid allocation weight");
         }
         validate_unit_interval(agent.vulnerability, "vulnerability", agent.id);
         validate_unit_interval(agent.resilience, "resilience", agent.id);
@@ -259,12 +278,23 @@ void Simulation::validate_and_index() {
         if (agent.per_capita_demand.empty()) {
             throw std::invalid_argument("Agent '" + agent.id + "' must define demand for at least one service");
         }
+        double group_demand_total = 0.0;
         for (const auto& demand : agent.per_capita_demand) {
             if (!valid_service(demand.first)) {
                 throw std::invalid_argument("Agent '" + agent.id + "' references an unknown service value");
             }
             if (!finite(demand.second) || demand.second < 0.0) {
                 throw std::invalid_argument("Agent '" + agent.id + "' has an invalid per-capita demand");
+            }
+            const double amount = agent.population * demand.second;
+            if (!finite(amount)) {
+                throw std::invalid_argument("Agent '" + agent.id + "' produces non-finite aggregate demand");
+            }
+            group_demand_total += amount;
+            const auto service_index = index_of(demand.first);
+            aggregate_demand[service_index] += amount;
+            if (!finite(group_demand_total) || !finite(aggregate_demand[service_index])) {
+                throw std::invalid_argument("Scenario aggregate demand must remain finite");
             }
         }
     }
@@ -287,12 +317,20 @@ void Simulation::validate_and_index() {
         validate_unit_interval(asset.health, "health", asset.id);
         validate_unit_interval(asset.failure_probability, "failure_probability", asset.id);
         validate_unit_interval(asset.failure_severity, "failure_severity", asset.id);
+        const auto service_index = index_of(asset.service);
+        aggregate_capacity[service_index] += asset.capacity;
+        if (!finite(aggregate_capacity[service_index])) {
+            throw std::invalid_argument("Aggregate infrastructure capacity must remain finite");
+        }
     }
 
     std::unordered_set<std::string> shock_ids;
     for (const auto& shock : scenario_.shocks) {
         if (shock.id.empty() || !shock_ids.insert(shock.id).second) {
             throw std::invalid_argument("Shock identifiers must be non-empty and unique");
+        }
+        if (shock.type != ShockType::CapacityReduction && shock.type != ShockType::DemandSurge) {
+            throw std::invalid_argument("Shock '" + shock.id + "' has an unknown shock type");
         }
         if (shock.start_tick == 0 || shock.end_tick < shock.start_tick) {
             throw std::invalid_argument("Shock '" + shock.id + "' must have a valid 1-based tick interval");
@@ -319,6 +357,11 @@ void Simulation::validate_and_index() {
     for (const auto& intervention : scenario_.interventions) {
         if (intervention.id.empty() || !intervention_ids.insert(intervention.id).second) {
             throw std::invalid_argument("Intervention identifiers must be non-empty and unique");
+        }
+        if (intervention.type != InterventionType::DemandReduction &&
+            intervention.type != InterventionType::CapacityBoost &&
+            intervention.type != InterventionType::RecoveryBoost) {
+            throw std::invalid_argument("Intervention '" + intervention.id + "' has an unknown intervention type");
         }
         if (intervention.start_tick == 0 || intervention.end_tick < intervention.start_tick) {
             throw std::invalid_argument("Intervention '" + intervention.id + "' must have a valid 1-based tick interval");
@@ -351,7 +394,12 @@ void Simulation::validate_and_index() {
             return;
         }
         state[index] = 1;
+        std::unordered_set<std::string> dependency_ids;
         for (const auto& dependency : scenario_.assets[index].depends_on) {
+            if (!dependency_ids.insert(dependency).second) {
+                throw std::invalid_argument("Asset '" + scenario_.assets[index].id +
+                                            "' contains duplicate dependency '" + dependency + "'");
+            }
             const auto found = asset_index_.find(dependency);
             if (found == asset_index_.end()) {
                 throw std::invalid_argument("Asset '" + scenario_.assets[index].id + "' references unknown dependency '" + dependency + "'");
@@ -397,9 +445,16 @@ TickMetric Simulation::advance(std::size_t tick) {
                 recovery_multiplier *= (1.0 + intervention.intensity);
             }
         }
+        if (!finite(recovery_multiplier)) {
+            throw std::overflow_error("Recovery modifiers overflow for asset '" + asset.id + "'");
+        }
         const double recovery = asset.recovery_rate * recovery_multiplier *
             (0.25 + 0.75 * asset.resilience) * (1.0 - asset.health);
-        asset.health = clamp_unit(asset.health + recovery);
+        const double recovered_health = asset.health + recovery;
+        if (!finite(recovery) || !finite(recovered_health)) {
+            throw std::overflow_error("Recovery calculation overflow for asset '" + asset.id + "'");
+        }
+        asset.health = clamp_unit(recovered_health);
         for (const auto& shock : scenario_.shocks) {
             if (shock.type == ShockType::CapacityReduction && shock.target_id == asset.id && shock.start_tick == tick) {
                 const double damage = shock.intensity * (1.0 - 0.5 * asset.resilience);
@@ -434,17 +489,31 @@ TickMetric Simulation::advance(std::size_t tick) {
             if (intervention.type == InterventionType::CapacityBoost && intervention.target_id == asset.id &&
                 tick >= intervention.start_tick && tick <= intervention.end_tick) {
                 capacity_multiplier *= (1.0 + intervention.intensity);
+                if (!finite(capacity_multiplier)) {
+                    throw std::overflow_error("Capacity modifiers overflow for asset '" + asset.id + "'");
+                }
             }
         }
+        const double contribution = asset.capacity * factor * capacity_multiplier;
+        const auto service_index = index_of(asset.service);
+        const double updated_capacity = service_capacity[service_index] + contribution;
+        if (!finite(contribution) || !finite(updated_capacity)) {
+            throw std::overflow_error("Available service capacity overflow for asset '" + asset.id + "'");
+        }
         asset_factors[index] = factor;
-        service_capacity[index_of(asset.service)] += asset.capacity * factor * capacity_multiplier;
+        service_capacity[service_index] = updated_capacity;
     }
 
     std::array<double, service_count> demand_multipliers{};
     demand_multipliers.fill(1.0);
     for (const auto& shock : scenario_.shocks) {
         if (shock.type == ShockType::DemandSurge && tick >= shock.start_tick && tick <= shock.end_tick) {
-            demand_multipliers[index_of(service_from_string(shock.target_id))] *= (1.0 + shock.intensity);
+            const auto service_index = index_of(service_from_string(shock.target_id));
+            demand_multipliers[service_index] *= (1.0 + shock.intensity);
+            if (!finite(demand_multipliers[service_index])) {
+                throw std::overflow_error("Demand surge modifiers overflow for service '" +
+                                          shock.target_id + "'");
+            }
         }
     }
     for (const auto& intervention : scenario_.interventions) {
@@ -466,8 +535,12 @@ TickMetric Simulation::advance(std::size_t tick) {
         for (const auto& demand : agent.per_capita_demand) {
             const auto service_index = index_of(demand.first);
             const double amount = agent.population * demand.second * demand_multipliers[service_index];
+            const double updated_demand = service_demand[service_index] + amount;
+            if (!finite(amount) || !finite(updated_demand)) {
+                throw std::overflow_error("Runtime demand overflow for service '" + to_string(demand.first) + "'");
+            }
             group_demands[group_index][service_index] = amount;
-            service_demand[service_index] += amount;
+            service_demand[service_index] = updated_demand;
         }
     }
 
@@ -506,6 +579,9 @@ TickMetric Simulation::advance(std::size_t tick) {
     metric.tick = tick;
     metric.total_demand = std::accumulate(service_demand.begin(), service_demand.end(), 0.0);
     metric.total_served = std::accumulate(service_served.begin(), service_served.end(), 0.0);
+    if (!finite(metric.total_demand) || !finite(metric.total_served)) {
+        throw std::overflow_error("Aggregate simulation metrics overflow");
+    }
     metric.service_level = metric.total_demand > epsilon ? clamp_unit(metric.total_served / metric.total_demand) : 1.0;
     metric.average_wellbeing = population_total > epsilon ? wellbeing_total / population_total : 0.0;
     metric.average_trust = population_total > epsilon ? trust_total / population_total : 0.0;
