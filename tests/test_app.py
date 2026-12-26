@@ -187,6 +187,52 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("Choose one of", body["error"])
 
+
+    def test_templates_can_be_saved_updated_loaded_and_deleted(self):
+        payload = {
+            "name": "Stress baseline",
+            "configuration": {
+                "scenario": "stress", "policy": "all", "ticks": 12, "replications": 5, "seed": 2026
+            },
+        }
+        status, saved, _ = self.request(
+            "POST", "/api/templates", payload, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(saved["name"], "Stress baseline")
+        self.assertEqual(saved["configuration"]["scenario"], "stress")
+
+        status, listed, _ = self.request("GET", "/api/templates")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["templates"]), 1)
+        self.assertEqual(listed["templates"][0]["id"], saved["id"])
+
+        payload["name"] = "stress baseline"
+        payload["configuration"]["policy"] = "combined"
+        status, updated, _ = self.request(
+            "POST", "/api/templates", payload, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(updated["id"], saved["id"])
+        self.assertEqual(updated["configuration"]["policy"], "combined")
+
+        status, deleted, _ = self.request(
+            "DELETE", f"/api/templates/{saved['id']}", headers={"Origin": self.origin}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(deleted["deleted"])
+
+    def test_templates_reject_invalid_configuration_and_name(self):
+        for payload in [
+            {"name": "", "configuration": {}},
+            {"name": "Bad", "configuration": {"scenario": "unknown"}},
+            {"name": "x" * 65, "configuration": {}},
+        ]:
+            status, body, _ = self.request(
+                "POST", "/api/templates", payload, {"Origin": self.origin}
+            )
+            self.assertEqual(status, 400)
+
     def test_experiment_completes_persists_and_exports_csv(self):
         status, accepted, _ = self.post_run({
             "scenario": "stress", "policy": "combined", "ticks": 4, "replications": 3, "seed": 2026

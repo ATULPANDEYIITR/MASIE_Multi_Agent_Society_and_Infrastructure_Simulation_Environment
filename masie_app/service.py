@@ -117,7 +117,7 @@ class ApplicationService:
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > 2:
                 raise RuntimeError(f"Unsupported MASIE application database version: {version}")
             if version == 0:
                 connection.executescript(
@@ -145,6 +145,25 @@ class ApplicationService:
                     PRAGMA user_version = 1;
                     """
                 )
+            if version == 1:
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS templates (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        scenario TEXT NOT NULL,
+                        policy TEXT NOT NULL,
+                        ticks INTEGER NOT NULL,
+                        replications INTEGER NOT NULL,
+                        seed TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_templates_name ON templates(name COLLATE NOCASE)")
+                connection.execute("PRAGMA user_version = 2")
+
             connection.execute(
                 """
                 UPDATE runs
@@ -176,6 +195,77 @@ class ApplicationService:
                 "SELECT * FROM runs ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)
             ).fetchall()
         return [self._row_to_dict(row) for row in rows]
+
+    def list_templates(self) -> list[dict[str, Any]]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM templates ORDER BY name COLLATE NOCASE, id"
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "configuration": {
+                    "scenario": row["scenario"],
+                    "policy": row["policy"],
+                    "ticks": row["ticks"],
+                    "replications": row["replications"],
+                    "seed": int(row["seed"]),
+                },
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+
+    def save_template(self, name: Any, configuration: Any) -> dict[str, Any]:
+        if not isinstance(name, str):
+            raise ValueError("Template name must be text.")
+        normalized_name = name.strip()
+        if not normalized_name or len(normalized_name) > 64:
+            raise ValueError("Template name must contain 1-64 characters.")
+        if any(ord(character) < 32 for character in normalized_name):
+            raise ValueError("Template name cannot contain control characters.")
+        normalized = validate_run_request(configuration)
+        now = utc_now()
+        with self._connection() as connection:
+            existing = connection.execute(
+                "SELECT id, created_at FROM templates WHERE name = ? COLLATE NOCASE",
+                (normalized_name,),
+            ).fetchone()
+            template_id = existing["id"] if existing else str(uuid.uuid4())
+            created_at = existing["created_at"] if existing else now
+            connection.execute(
+                """
+                INSERT INTO templates (
+                    id, name, scenario, policy, ticks, replications, seed, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    scenario=excluded.scenario,
+                    policy=excluded.policy,
+                    ticks=excluded.ticks,
+                    replications=excluded.replications,
+                    seed=excluded.seed,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    template_id,
+                    normalized_name,
+                    normalized["scenario"],
+                    normalized["policy"],
+                    normalized["ticks"],
+                    normalized["replications"],
+                    str(normalized["seed"]),
+                    created_at,
+                    now,
+                ),
+            )
+        return next(item for item in self.list_templates() if item["id"] == template_id)
+
+    def delete_template(self, template_id: str) -> bool:
+        with self._connection() as connection:
+            cursor = connection.execute("DELETE FROM templates WHERE id = ?", (template_id,))
+            return cursor.rowcount > 0
 
     def export_path(self, run_id: str) -> Path | None:
         with self._connection() as connection:

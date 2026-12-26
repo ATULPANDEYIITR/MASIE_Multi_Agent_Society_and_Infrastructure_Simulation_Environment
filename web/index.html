@@ -42,7 +42,24 @@
           <span class="step-chip">NEW RUN</span>
         </div>
         <form id="experiment-form">
+          <div class="template-tools">
+            <div>
+              <label for="template-select">Saved experiment templates</label>
+              <div class="template-row">
+                <select id="template-select" aria-label="Saved experiment templates">
+                  <option value="">No saved templates</option>
+                </select>
+                <button id="load-template-button" class="small-button" type="button">Load</button>
+                <button id="delete-template-button" class="small-button danger-button" type="button">Delete</button>
+              </div>
+            </div>
+            <div class="template-row">
+              <input id="template-name" type="text" maxlength="64" placeholder="Template name" aria-label="Template name">
+              <button id="save-template-button" class="small-button" type="button">Save current</button>
+            </div>
+          </div>
           <label for="scenario">Scenario</label>
+
           <select id="scenario" name="scenario" required>
             <option value="baseline">Baseline</option>
             <option value="growth">Growth</option>

@@ -320,6 +320,91 @@ async function startExperiment(event) {
   }
 }
 
+
+const templateState = { items: [] };
+
+async function refreshTemplates() {
+  const result = await api("/api/templates");
+  templateState.items = result.templates;
+  const select = $("#template-select");
+  const selected = select.value;
+  select.replaceChildren();
+  if (!templateState.items.length) {
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = "No saved templates";
+    select.append(empty);
+    return;
+  }
+  templateState.items.forEach(item => {
+    const option = document.createElement("option");
+    option.value = item.id;
+    option.textContent = item.name;
+    select.append(option);
+  });
+  if (templateState.items.some(item => item.id === selected)) select.value = selected;
+}
+
+function currentConfiguration() {
+  return {
+    scenario: $("#scenario").value,
+    policy: $("#policy").value,
+    ticks: Number($("#ticks").value),
+    replications: Number($("#replications").value),
+    seed: Number($("#seed").value)
+  };
+}
+
+function applyConfiguration(configuration) {
+  $("#scenario").value = configuration.scenario;
+  $("#policy").value = configuration.policy;
+  $("#ticks").value = String(configuration.ticks);
+  $("#replications").value = String(configuration.replications);
+  $("#seed").value = String(configuration.seed);
+  $("#scenario-description").textContent = scenarioDescriptions[configuration.scenario] || "";
+}
+
+async function saveCurrentTemplate() {
+  const name = $("#template-name").value.trim();
+  try {
+    const item = await api("/api/templates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, configuration: currentConfiguration() })
+    });
+    await refreshTemplates();
+    $("#template-select").value = item.id;
+    showAlert("Experiment template saved.", "success");
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
+function loadSelectedTemplate() {
+  const selected = templateState.items.find(item => item.id === $("#template-select").value);
+  if (!selected) {
+    showAlert("Select a saved template first.");
+    return;
+  }
+  applyConfiguration(selected.configuration);
+  clearAlert();
+}
+
+async function deleteSelectedTemplate() {
+  const selected = templateState.items.find(item => item.id === $("#template-select").value);
+  if (!selected) {
+    showAlert("Select a saved template first.");
+    return;
+  }
+  try {
+    await api("/api/templates/" + encodeURIComponent(selected.id), { method: "DELETE" });
+    await refreshTemplates();
+    showAlert("Experiment template deleted.", "success");
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
 async function initialize() {
   try {
     const meta = await api("/api/meta");
@@ -330,6 +415,9 @@ async function initialize() {
   } catch (error) {
     showAlert("Application metadata could not be loaded: " + error.message);
   }
+  $("#save-template-button").addEventListener("click", saveCurrentTemplate);
+  $("#load-template-button").addEventListener("click", loadSelectedTemplate);
+  $("#delete-template-button").addEventListener("click", deleteSelectedTemplate);
   $("#scenario").addEventListener("change", () => {
     $("#scenario-description").textContent = scenarioDescriptions[$("#scenario").value] || "";
   });
@@ -339,7 +427,7 @@ async function initialize() {
   window.addEventListener("resize", () => {
     if (state.summary) renderPolicySummary($("#chart-policy").value);
   });
-  await loadHistory();
+  await Promise.all([loadHistory(), refreshTemplates()]);
 }
 
 document.addEventListener("DOMContentLoaded", initialize);

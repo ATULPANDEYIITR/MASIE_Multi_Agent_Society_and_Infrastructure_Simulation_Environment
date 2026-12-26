@@ -141,6 +141,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/templates":
+            self._json(200, {"templates": self.server.application.list_templates()})
+            return
         if path == "/api/runs":
             query = parse_qs(parsed.query)
             try:
@@ -199,11 +202,18 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not self._guard(require_origin=True):
             return
         parsed = urlsplit(self.path)
-        if parsed.path != "/api/runs":
-            self._error(404, "Route not found.")
-            return
         try:
             payload = self._read_json()
+            if parsed.path == "/api/templates":
+                template = self.server.application.save_template(
+                    payload.get("name") if isinstance(payload, dict) else None,
+                    payload.get("configuration") if isinstance(payload, dict) else None,
+                )
+                self._json(201, template)
+                return
+            if parsed.path != "/api/runs":
+                self._error(404, "Route not found.")
+                return
             record = self.server.application.start_run(payload)
         except ValueError as error:
             self._error(400, str(error))
@@ -215,6 +225,20 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._error(500, "The application could not start this experiment.")
             return
         self._json(202, record)
+
+    def do_DELETE(self) -> None:
+        if not self._guard(require_origin=True):
+            return
+        import re
+        match = re.fullmatch(r"/api/templates/([0-9a-fA-F-]{36})", urlsplit(self.path).path)
+        if not match:
+            self._error(404, "Route not found.")
+            return
+        deleted = self.server.application.delete_template(match.group(1))
+        if not deleted:
+            self._error(404, "Template not found.")
+            return
+        self._json(200, {"deleted": True})
 
     def do_HEAD(self) -> None:
         self.do_GET()
