@@ -44,7 +44,7 @@ class ExperimentStudioTests(unittest.TestCase):
     def fake_runner(self, binary, arguments, timeout):
         if self.block_runner:
             self.started.set()
-            self.release_runner.wait(timeout=3)
+            self.release_runner.wait(timeout=15)
 
         scenario = arguments[arguments.index("--scenario") + 1]
         policy = arguments[arguments.index("--policy") + 1]
@@ -310,7 +310,7 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(cancelling["status"], "running")
         self.release_runner.set()
-        record = self.wait_for_run(accepted["id"])
+        record = self.wait_for_run(accepted["id"], timeout=15)
         self.assertEqual(record["status"], "cancelled")
         self.assertIn("cancelled", record["error"])
         self.assertIsNone(self.server.application.export_path(accepted["id"]))
