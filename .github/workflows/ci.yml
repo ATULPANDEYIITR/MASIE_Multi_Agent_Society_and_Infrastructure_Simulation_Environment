@@ -61,6 +61,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Set up Node.js for Chromium browser acceptance
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
       - name: Build container image
         run: docker build --tag masie-experiment-studio:ci .
 
@@ -125,6 +135,11 @@ jobs:
           assert "scenario,policy,replication,seed,tick" in csv_data
           print("Docker application smoke test passed:", run_id)
           PY
+
+      - name: Verify desktop and mobile browser workflows
+        env:
+          MASIE_BASE_URL: http://127.0.0.1:18765
+        run: node tests/browser_smoke.cjs
 
       - name: Remove test container
         if: always()

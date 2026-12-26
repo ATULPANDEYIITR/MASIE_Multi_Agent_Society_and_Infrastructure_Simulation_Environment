@@ -154,7 +154,7 @@ Monte Carlo runs are limited to 1000 replications and 10000 ticks per replicatio
     python -m unittest discover -s tests -p "test_*.py" -v
     python -m py_compile app.py main.py masie_app/__init__.py masie_app/service.py masie_app/server.py tests/test_app.py tests/test_launcher.py tests/test_analysis.py tools/analyze_results.py
 
-The suite covers model bounds, enum and dependency validation, finite aggregate arithmetic, seeded stochastic repeatability, policy effects, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, malformed and duplicate CSV observations, metric bounds, identifier ranges, Python binary discovery, local HTTP security checks, run persistence, asynchronous execution and CSV exports. GitHub Actions runs on Linux, macOS and Windows with Python 3.10 and 3.13.
+The suite covers model bounds, enum and dependency validation, finite aggregate arithmetic, seeded stochastic repeatability, policy effects, CLI Monte Carlo and policy-matrix execution, paired policy-effect analytics, malformed and duplicate CSV observations, metric bounds, identifier ranges, Python binary discovery, local HTTP security checks, run persistence, asynchronous execution and CSV exports. The Docker CI job also exercises the rendered application in headless Chromium at desktop and mobile viewport sizes, submits a policy-matrix experiment, checks paired results and downloads its CSV. GitHub Actions runs on Linux, macOS and Windows with Python 3.10 and 3.13.
 
 ## Repository layout
 

@@ -15,6 +15,7 @@ All notable changes to MASIE are documented here.
 - Multi-stage Docker image and loopback-only Docker Compose deployment with a non-root runtime, read-only root filesystem, dropped capabilities and persistent data volume.
 - Application API tests covering validation, persistence, experiment completion, policy matrix output, CSV downloads and local-origin security.
 - Dedicated user and deployment guides for native installation, Docker Compose, experiment interpretation, history, backups and troubleshooting.
+- Headless Chromium desktop/mobile browser acceptance for experiment submission, summary rendering, paired policy metrics and CSV download.
 
 ### Changed
 

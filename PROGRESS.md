@@ -40,5 +40,5 @@
 
 - The app intentionally runs one experiment at a time and does not yet support cancellation or multi-user access.
 - Application history/exports are persisted locally. Users should back up the configured data directory or Docker volume.
-- The browser UI has not been manually accepted in real desktop/mobile browsers from this execution environment. Manual acceptance remains a release gate even after automated CI passes.
+- A Playwright Chromium acceptance test now runs against the containerized app at desktop and mobile viewport sizes. It submits an all-policy experiment, validates rendered results and paired comparisons, and checks CSV download. This is automated browser acceptance, not a claim of manual physical-device testing.
 - The simulation remains an illustrative research model and is not validated for live infrastructure operations.
