@@ -325,6 +325,45 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn("Only queued or running", body["error"])
 
+
+    def test_matched_run_comparison_returns_paired_policy_effects(self):
+        completed = []
+        for policy in ("none", "combined"):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 3, "replications": 2, "seed": 2026
+            })
+            self.assertEqual(status, 202)
+            completed.append(self.wait_for_run(accepted["id"]))
+        status, result, _ = self.request(
+            "POST",
+            "/api/compare",
+            {"run_ids": [completed[0]["id"], completed[1]["id"]]},
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["reference"]["policy"], "none")
+        self.assertEqual(result["candidate"]["policy"], "combined")
+        service = next(item for item in result["metrics"] if item["metric"] == "service_level")
+        self.assertEqual(service["paired_comparisons"], 2)
+        self.assertAlmostEqual(service["delta_mean"], 0.0)
+
+    def test_comparison_rejects_unmatched_experiment_configuration(self):
+        first_status, first, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 7
+        })
+        self.assertEqual(first_status, 202)
+        self.assertEqual(self.wait_for_run(first["id"])["status"], "completed")
+        second_status, second, _ = self.post_run({
+            "scenario": "growth", "policy": "combined", "ticks": 2, "replications": 1, "seed": 7
+        })
+        self.assertEqual(second_status, 202)
+        self.assertEqual(self.wait_for_run(second["id"])["status"], "completed")
+        status, body, _ = self.request(
+            "POST", "/api/compare", {"run_ids": [first["id"], second["id"]]}, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("same scenario", body["error"])
+
     def test_csv_export_is_not_available_for_unknown_runs(self):
         status, body, _ = self.request("GET", "/api/runs/00000000-0000-0000-0000-000000000000/csv")
         self.assertEqual(status, 404)

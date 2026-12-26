@@ -200,6 +200,71 @@ function renderRecord(record) {
   }
 }
 
+
+function populateComparisonSelectors(runs) {
+  const completed = runs.filter(record => record.status === "completed" && record.policy !== "all");
+  for (const selectorId of ["#compare-reference", "#compare-candidate"]) {
+    const select = $(selectorId);
+    const previous = select.value;
+    select.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Select a completed run";
+    select.append(placeholder);
+    completed.forEach(record => {
+      const option = document.createElement("option");
+      option.value = record.id;
+      option.textContent = record.scenario + " · " + record.policy + " · " + record.id.slice(0, 8);
+      select.append(option);
+    });
+    if (completed.some(record => record.id === previous)) select.value = previous;
+  }
+}
+
+async function compareSelectedRuns() {
+  const reference = $("#compare-reference").value;
+  const candidate = $("#compare-candidate").value;
+  if (!reference || !candidate) {
+    showAlert("Choose two completed experiment runs.");
+    return;
+  }
+  try {
+    const result = await api("/api/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_ids: [reference, candidate] })
+    });
+    $("#comparison-meta").textContent =
+      result.scenario + " · " + result.ticks + " ticks · " + result.replications +
+      " matched replications · " + result.reference.policy + " → " + result.candidate.policy;
+    const body = $("#comparison-body");
+    body.replaceChildren();
+    result.metrics.forEach(metric => {
+      const row = document.createElement("tr");
+      const values = [
+        metricLabels[metric.metric] || metric.metric,
+        percent(metric.reference_mean),
+        percent(metric.candidate_mean),
+        (metric.delta_mean >= 0 ? "+" : "") + percent(metric.delta_mean),
+        percent(metric.delta_sample_sd),
+        (metric.delta_p05 >= 0 ? "+" : "") + percent(metric.delta_p05),
+        (metric.delta_p95 >= 0 ? "+" : "") + percent(metric.delta_p95),
+        String(metric.paired_comparisons)
+      ];
+      values.forEach(value => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      });
+      body.append(row);
+    });
+    $("#comparison-result").hidden = false;
+    clearAlert();
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
 async function loadHistory() {
   const body = $("#history-body");
   try {
@@ -216,6 +281,7 @@ async function loadHistory() {
       return;
     }
 
+    populateComparisonSelectors(result.runs);
     result.runs.forEach(record => {
       const tr = document.createElement("tr");
       const runCell = document.createElement("td");
@@ -439,6 +505,7 @@ async function initialize() {
   });
   $("#experiment-form").addEventListener("submit", startExperiment);
   $("#refresh-history").addEventListener("click", loadHistory);
+  $("#compare-button").addEventListener("click", compareSelectedRuns);
   $("#chart-policy").addEventListener("change", event => renderPolicySummary(event.target.value));
   window.addEventListener("resize", () => {
     if (state.summary) renderPolicySummary($("#chart-policy").value);

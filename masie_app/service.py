@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from tools.analyze_results import analyze_file
+from tools.analyze_results import METRICS, analyze_file, summarize
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ("baseline", "growth", "stress", "recovery")
@@ -314,6 +314,95 @@ class ApplicationService:
         with self._connection() as connection:
             cursor = connection.execute("DELETE FROM templates WHERE id = ?", (template_id,))
             return cursor.rowcount > 0
+
+    @staticmethod
+    def _read_final_observations(path: Path, expected_policy: str) -> dict[tuple[str, str], dict[str, float]]:
+        """Read the final observed tick per (replication, seed) after shared CSV validation."""
+        analyze_file(path)
+        observations: dict[tuple[str, str], dict[str, float]] = {}
+        with path.open("r", newline="", encoding="utf-8-sig") as source:
+            reader = csv.DictReader(source, strict=True)
+            for row in reader:
+                if row.get("policy") != expected_policy:
+                    continue
+                key = (row["replication"], row["seed"])
+                tick = int(row["tick"])
+                existing = observations.get(key)
+                if existing is None or tick > int(existing["_tick"]):
+                    observations[key] = {
+                        "_tick": float(tick),
+                        **{metric: float(row[metric]) for metric in METRICS},
+                    }
+        return observations
+
+    def compare_runs(self, run_ids: Any) -> dict[str, Any]:
+        """Compare two matched-seed completed experiments using paired metric differences."""
+        if not isinstance(run_ids, list) or len(run_ids) != 2:
+            raise ValueError("Select exactly two experiment runs to compare.")
+        if not all(isinstance(value, str) for value in run_ids):
+            raise ValueError("Experiment identifiers must be text.")
+        if run_ids[0] == run_ids[1]:
+            raise ValueError("Choose two different experiment runs.")
+
+        records = [self.get_run(run_id) for run_id in run_ids]
+        if any(record is None for record in records):
+            raise ValueError("One or both selected experiment runs do not exist.")
+        reference, candidate = records
+        assert reference is not None and candidate is not None
+        if reference["status"] != "completed" or candidate["status"] != "completed":
+            raise ValueError("Only completed experiments can be compared.")
+        if reference["policy"] == "all" or candidate["policy"] == "all":
+            raise ValueError("Compare individual policies, not an all-policy matrix run.")
+        for field in ("scenario", "ticks", "replications", "seed"):
+            if reference[field] != candidate[field]:
+                raise ValueError(
+                    "Runs must use the same scenario, ticks, replication count and base seed."
+                )
+        if reference["policy"] == candidate["policy"]:
+            raise ValueError("Choose runs with different resilience policies.")
+
+        reference_path = self.export_path(reference["id"])
+        candidate_path = self.export_path(candidate["id"])
+        if reference_path is None or candidate_path is None:
+            raise ValueError("A completed run is missing its validated CSV export.")
+
+        reference_values = self._read_final_observations(reference_path, reference["policy"])
+        candidate_values = self._read_final_observations(candidate_path, candidate["policy"])
+        shared_keys = sorted(set(reference_values) & set(candidate_values))
+        if len(shared_keys) != reference["replications"] or len(shared_keys) != candidate["replications"]:
+            raise ValueError("The selected runs do not contain a complete matched seed sequence.")
+
+        metric_results: list[dict[str, Any]] = []
+        for metric in METRICS:
+            base_values = [reference_values[key][metric] for key in shared_keys]
+            compared_values = [candidate_values[key][metric] for key in shared_keys]
+            deltas = [compared_values[index] - base_values[index] for index in range(len(shared_keys))]
+            base_stats = summarize(base_values)
+            candidate_stats = summarize(compared_values)
+            delta_stats = summarize(deltas)
+            metric_results.append(
+                {
+                    "metric": metric,
+                    "reference_mean": base_stats["mean"],
+                    "candidate_mean": candidate_stats["mean"],
+                    "delta_mean": delta_stats["mean"],
+                    "delta_sample_sd": delta_stats["sample_sd"],
+                    "delta_p05": delta_stats["p05"],
+                    "delta_median": delta_stats["median"],
+                    "delta_p95": delta_stats["p95"],
+                    "paired_comparisons": len(shared_keys),
+                }
+            )
+        return {
+            "scenario": reference["scenario"],
+            "ticks": reference["ticks"],
+            "replications": reference["replications"],
+            "seed": int(reference["seed"]),
+            "reference": {"id": reference["id"], "policy": reference["policy"]},
+            "candidate": {"id": candidate["id"], "policy": candidate["policy"]},
+            "metrics": metric_results,
+            "interpretation": "Delta is candidate minus reference for matched replication seeds.",
+        }
 
     def export_path(self, run_id: str) -> Path | None:
         with self._connection() as connection:

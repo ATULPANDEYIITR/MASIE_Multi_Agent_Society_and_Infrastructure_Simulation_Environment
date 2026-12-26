@@ -221,6 +221,13 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         try:
             payload = self._read_json()
+            if parsed.path == "/api/compare":
+                if not isinstance(payload, dict) or set(payload) != {"run_ids"}:
+                    self._error(400, "Comparison request must contain only run_ids.")
+                    return
+                comparison = self.server.application.compare_runs(payload["run_ids"])
+                self._json(200, comparison)
+                return
             if parsed.path == "/api/templates":
                 template = self.server.application.save_template(
                     payload.get("name") if isinstance(payload, dict) else None,

@@ -148,6 +148,28 @@
       </div>
       <p class="history-footnote">History is stored on this computer in the MASIE application data directory.</p>
     </section>
+    <section class="panel compare-panel" aria-labelledby="compare-title">
+      <div class="panel-heading">
+        <div><p class="eyebrow">04 / COMPARE</p><h2 id="compare-title">Matched experiment comparison</h2></div>
+        <span class="step-chip">PAIRED SEEDS</span>
+      </div>
+      <p class="field-help comparison-help">Compare completed runs only when scenario, ticks, replication count and seed sequence match. Deltas are calculated per matched replication.</p>
+      <div class="compare-controls">
+        <div><label for="compare-reference">Reference policy</label><select id="compare-reference"><option value="">Select reference run</option></select></div>
+        <div><label for="compare-candidate">Candidate policy</label><select id="compare-candidate"><option value="">Select candidate run</option></select></div>
+        <button id="compare-button" class="primary-button compare-button" type="button">Compare runs</button>
+      </div>
+      <div id="comparison-result" hidden>
+        <p id="comparison-meta" class="comparison-meta"></p>
+        <div class="table-scroll">
+          <table class="comparison-table">
+            <thead><tr><th>Metric</th><th>Reference mean</th><th>Candidate mean</th><th>Paired delta</th><th>Paired SD</th><th>5th percentile</th><th>95th percentile</th><th>n</th></tr></thead>
+            <tbody id="comparison-body"></tbody>
+          </table>
+        </div>
+        <p class="history-footnote">Positive delta means the candidate policy produced a higher metric in this model. This is an assumption-driven simulation comparison, not a real-world effect estimate.</p>
+      </div>
+    </section>
     <footer class="app-footer">
       <span>MASIE EXPERIMENT STUDIO <span id="footer-version">v0.3.0</span></span>
       <span>LOCAL FIRST · REPRODUCIBLE · OPEN RESEARCH TOOLING</span>
