@@ -145,6 +145,7 @@ class ApplicationService:
                     PRAGMA user_version = 1;
                     """
                 )
+                version = 1
             if version == 1:
                 connection.execute(
                     """
