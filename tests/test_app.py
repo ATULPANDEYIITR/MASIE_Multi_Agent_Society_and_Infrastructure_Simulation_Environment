@@ -103,7 +103,7 @@ class ExperimentStudioTests(unittest.TestCase):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             status, record, _ = self.request("GET", f"/api/runs/{run_id}")
-            if status == 200 and record["status"] in {"completed", "failed"}:
+            if status == 200 and record["status"] in {"completed", "failed", "cancelled"}:
                 return record
             time.sleep(0.02)
         self.fail("Experiment did not reach a terminal state before the test timeout.")
