@@ -128,6 +128,22 @@
               <tbody id="summary-table"></tbody>
             </table>
           </div>
+          <div class="run-annotation">
+            <div class="annotation-heading">
+              <strong>Research annotations</strong>
+              <span id="run-lineage" class="run-id"></span>
+            </div>
+            <div class="annotation-grid">
+              <label>Display label<input id="run-label" type="text" maxlength="100" placeholder="e.g. Policy sensitivity baseline"></label>
+              <label>Tags, comma-separated<input id="run-tags" type="text" maxlength="240" placeholder="baseline, paper-1, reviewed"></label>
+              <label class="annotation-notes">Research notes<textarea id="run-notes" rows="3" maxlength="2000" placeholder="Record context, caveats, hypotheses or review notes."></textarea></label>
+            </div>
+            <div class="annotation-actions">
+              <label class="pin-label"><input id="run-pinned" type="checkbox"> Pin this run</label>
+              <button id="save-run-metadata-button" class="small-button" type="button">Save annotations</button>
+              <button id="rerun-run-button" class="small-button" type="button">↻ Rerun configuration</button>
+            </div>
+          </div>
           <div class="export-row">
             <span id="run-id-label" class="run-id"></span>
             <a id="csv-download" class="secondary-button" href="#" hidden>↓ Download experiment CSV</a>
@@ -140,7 +156,17 @@
     <section class="panel history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
         <div><p class="eyebrow">03 / REVIEW</p><h2 id="history-title">Experiment history</h2></div>
-        <button id="refresh-history" class="text-button" type="button">↻ Refresh</button>
+        <div class="history-actions">
+          <a id="history-export" class="secondary-button" href="/api/exports/history">↓ Export completed archive</a>
+          <button id="refresh-history" class="text-button" type="button">↻ Refresh</button>
+        </div>
+      </div>
+      <div class="history-filters">
+        <input id="history-search" type="search" placeholder="Search IDs, labels, tags or notes" aria-label="Search experiment history">
+        <select id="history-scenario" aria-label="Filter by scenario"><option value="">All scenarios</option><option value="baseline">Baseline</option><option value="growth">Growth</option><option value="stress">Stress</option><option value="recovery">Recovery</option></select>
+        <select id="history-policy" aria-label="Filter by policy"><option value="">All policies</option><option value="none">None</option><option value="conservation">Conservation</option><option value="microgrid">Microgrid</option><option value="combined">Combined</option><option value="all">All policies</option></select>
+        <select id="history-status" aria-label="Filter by status"><option value="">All statuses</option><option value="queued">Queued</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select>
+        <label class="filter-check"><input id="history-pinned" type="checkbox"> Pinned only</label>
       </div>
       <div class="table-scroll">
         <table class="history-table">
@@ -148,7 +174,12 @@
           <tbody id="history-body"><tr><td colspan="7" class="table-empty">Loading local experiment history…</td></tr></tbody>
         </table>
       </div>
-      <p class="history-footnote">History is stored on this computer in the MASIE application data directory.</p>
+      <div class="history-pagination">
+        <button id="history-prev" class="small-button" type="button" disabled>← Previous</button>
+        <span id="history-page-label" class="history-footnote">Showing 0–0 of 0</span>
+        <button id="history-next" class="small-button" type="button" disabled>Next →</button>
+      </div>
+      <p class="history-footnote">History is stored on this computer in the MASIE application data directory. Pinned runs appear first.</p>
     </section>
     <section class="panel compare-panel" aria-labelledby="compare-title">
       <div class="panel-heading">
@@ -165,7 +196,7 @@
         <p id="comparison-meta" class="comparison-meta"></p>
         <div class="table-scroll">
           <table class="comparison-table">
-            <thead><tr><th>Metric</th><th>Reference mean</th><th>Candidate mean</th><th>Paired delta</th><th>Paired SD</th><th>5th percentile</th><th>95th percentile</th><th>n</th></tr></thead>
+            <thead><tr><th>Metric</th><th>Reference mean</th><th>Candidate mean</th><th>Paired delta</th><th>Paired SD</th><th>95% bootstrap CI</th><th>5th percentile</th><th>95th percentile</th><th>n</th></tr></thead>
             <tbody id="comparison-body"></tbody>
           </table>
         </div>

@@ -37,6 +37,16 @@ async function main() {
     );
     await desktop.locator("#run-details").waitFor({ state: "visible" });
     assert.notEqual(await desktop.locator("#metric-service").textContent(), "—");
+    await desktop.fill("#run-label", "CI stress matrix");
+    await desktop.fill("#run-tags", "ci, regression, ci");
+    await desktop.fill("#run-notes", "Automated browser acceptance record.");
+    await desktop.locator("#run-pinned").check();
+    await desktop.locator("#save-run-metadata-button").click();
+    await desktop.waitForFunction(() => document.querySelector("#run-lineage")?.textContent.includes("RUN"));
+    await desktop.fill("#history-search", "CI stress matrix");
+    await desktop.waitForFunction(() => document.querySelectorAll("#history-body tr").length === 1);
+    assert.match(await desktop.locator("#history-body").textContent(), /CI stress matrix/);
+    await desktop.fill("#history-search", "");
     assert.equal(await desktop.locator("#chart-policy option").count(), 4);
     await desktop.selectOption("#chart-policy", "conservation");
     const pairedCount = Number(await desktop.locator("#summary-table tr:first-child td:nth-child(7)").textContent());
@@ -89,7 +99,19 @@ async function main() {
     await desktop.locator("#comparison-result").waitFor({ state: "visible" });
     const comparedPairs = Number(await desktop.locator("#comparison-body tr:first-child td:nth-child(8)").textContent());
     assert.equal(comparedPairs, 2, "comparison must use both matched replication seeds");
-    console.log("Templates, paired historical comparisons, portable bundles and HTML reports passed.");
+    const [historyDownload] = await Promise.all([
+      desktop.waitForEvent("download"),
+      desktop.locator("#history-export").click()
+    ]);
+    assert.equal(historyDownload.suggestedFilename(), "masie-history-archive.zip");
+    await desktop.locator("#rerun-run-button").click();
+    await desktop.waitForFunction(
+      () => document.querySelector("#run-status")?.textContent.trim() === "COMPLETED",
+      null,
+      { timeout: 60000 }
+    );
+    assert.match(await desktop.locator("#run-lineage").textContent(), /RERUN OF/);
+    console.log("Templates, annotations, reruns, filters, matched comparisons and research exports passed.");
 
     const mobile = await browser.newPage({
       viewport: { width: 390, height: 844 },

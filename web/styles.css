@@ -201,3 +201,36 @@ td { color: #cbd4e0; font-size: 10px; padding: 10px 8px; border-bottom: 1px soli
 .comparison-meta { margin: 16px 0 8px; color: #9fb0c5; font-size: 10px; }
 .comparison-table { min-width: 820px; }
 @media (max-width: 760px) { .compare-controls { grid-template-columns: 1fr; } .compare-button { width: 100%; } }
+
+
+/* MASIE 0.5 research workspace */
+.run-annotation { margin-top: 18px; padding: 13px; border: 1px solid var(--border); border-radius: 10px; background: rgba(7, 13, 22, .38); }
+.annotation-heading, .annotation-actions, .history-actions, .history-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.annotation-heading strong { font-size: 11px; }
+.annotation-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.annotation-grid label { display: block; color: #c7d0dd; font-size: 9px; font-weight: 650; }
+.annotation-grid input, .annotation-grid textarea { width: 100%; margin-top: 5px; padding: 8px 9px; color: var(--text); border: 1px solid #334258; border-radius: 7px; background: #0d1521; font: inherit; font-size: 10px; }
+.annotation-grid input { height: 34px; }
+.annotation-grid textarea { resize: vertical; min-height: 64px; line-height: 1.5; }
+.annotation-notes { grid-column: 1 / -1; }
+.annotation-actions { justify-content: flex-start; margin-top: 10px; }
+.pin-label, .filter-check { display: inline-flex; align-items: center; gap: 7px; color: #aebbd0; font-size: 10px; }
+.pin-label input, .filter-check input { accent-color: #ef625d; }
+.history-actions { justify-content: flex-end; }
+.history-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(3, minmax(130px, 1fr)) auto; gap: 8px; margin: 0 0 12px; }
+.history-filters input[type="search"], .history-filters select { min-width: 0; height: 36px; padding: 0 9px; color: var(--text); border: 1px solid #334258; border-radius: 7px; background: #0d1521; font-size: 10px; }
+.filter-check { padding: 0 5px; white-space: nowrap; }
+.history-pagination { justify-content: flex-end; margin-top: 12px; }
+.history-pagination .history-footnote { margin: 0 auto 0 0; }
+.history-label, .history-tags { display: block; margin-top: 3px; color: #9eacc0; font-size: 9px; overflow-wrap: anywhere; }
+.history-tags { color: #7f91aa; }
+.comparison-table { min-width: 980px; }
+@media (max-width: 900px) { .history-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .annotation-grid { grid-template-columns: 1fr; }
+  .annotation-notes { grid-column: auto; }
+  .history-actions { width: 100%; justify-content: space-between; }
+  .history-filters { grid-template-columns: 1fr; }
+  .history-pagination { justify-content: space-between; }
+  .history-pagination .history-footnote { margin-right: auto; }
+}
