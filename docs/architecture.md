@@ -86,3 +86,16 @@ The browser is a static same-origin application with no CDN assets or external J
 ## Local deployment architecture
 
 A native launch (python app.py) builds the C++ executable using the repository's existing CMake launcher and binds the HTTP server to 127.0.0.1 by default. The optional container image uses a multi-stage build, runs as an unprivileged user, and stores persistent application data under /data. The supplied Compose configuration publishes the port only on the host loopback address and applies a read-only container root filesystem, dropped Linux capabilities, and no-new-privileges.
+
+
+## Experiment templates and run cancellation
+
+Named templates persist only validated experiment settings in SQLite and can be updated by case-insensitive name. They do not modify existing runs. The local worker maintains a per-run cancellation request and, for native runs, a subprocess handle so an active simulation can be terminated. Cancelled runs use a dedicated database terminal state and do not expose result exports.
+
+## Historical comparisons
+
+The comparison endpoint accepts two completed individual-policy runs only when scenario, tick count, replication count and base seed match. It validates each CSV through the shared analyzer, identifies the final observation by replication and seed, and calculates paired candidate-minus-reference metric differences. Missing or mismatched pairs cause a validation error rather than an incomplete comparison.
+
+## Research exports
+
+The ZIP bundle contains a versioned manifest, summary JSON and original CSV. The manifest stores application and run provenance together with a SHA-256 checksum and byte count for the CSV. A separate self-contained HTML report includes run configuration, descriptive distributions and paired policy deltas and includes interpretation limits.

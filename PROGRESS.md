@@ -42,3 +42,14 @@
 - Application history/exports are persisted locally. Users should back up the configured data directory or Docker volume.
 - A Playwright Chromium acceptance test now runs against the containerized app at desktop and mobile viewport sizes. It submits an all-policy experiment, validates rendered results and paired comparisons, and checks CSV download. This is automated browser acceptance, not a claim of manual physical-device testing.
 - The simulation remains an illustrative research model and is not validated for live infrastructure operations.
+
+
+## MASIE 0.4.0 follow-on branch
+
+- Added reusable named experiment templates with validated settings and SQLite persistence.
+- Added cancellation of queued/running experiments, native subprocess termination, a cancelled terminal state and a preserving SQLite migration.
+- Added matched-seed comparisons between completed historical experiments.
+- Added portable ZIP bundles with a versioned manifest and SHA-256 checksum for the original CSV.
+- Added self-contained HTML reports with configuration, descriptive results, paired deltas and model caveats.
+- Added application tests and expanded Playwright desktop/mobile browser acceptance for templates, comparisons and research exports.
+- This 0.4.0 work is on branch agent/masie-next-five-developments-2026-12-26 and is not merged into main.

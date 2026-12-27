@@ -34,3 +34,8 @@ The native application binds to 127.0.0.1 by default. The HTTP layer accepts onl
 The application is intentionally not an authenticated remote service. Do not bind it to a public or untrusted network. The Docker Compose file binds the published port to 127.0.0.1 on the host. The container itself listens on its internal interface for port forwarding; changing the published host address can expose an unauthenticated service.
 
 The experiment API caps request bodies at 16 KiB, restricts dashboard experiments to 1,000 ticks and 100 replications, enforces a 15-minute process timeout and 128 MiB export limit, and permits one active run per process. The simulator CLI keeps its own higher limits for direct trusted local use. The server does not provide a general filesystem API or accept client-supplied output paths.
+
+
+## Templates, comparisons and exports
+
+Template names and settings are validated and stored with parameterized SQLite statements. Comparison requests accept exactly two run identifiers and enforce matched configuration before reading final seed-level observations. ZIP bundles are generated only from completed runs and contain a SHA-256 checksum for the original CSV. HTML reports escape all dynamic values and are served with a restrictive report-specific Content Security Policy. The app does not accept a user-supplied filesystem path for these exports.

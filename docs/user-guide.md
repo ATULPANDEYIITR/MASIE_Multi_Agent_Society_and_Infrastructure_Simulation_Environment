@@ -103,3 +103,26 @@ The run catalog and generated exports are stored under the selected data directo
 - Scenario values remain model assumptions; they are not calibrated against a particular city or infrastructure operator.
 
 For setup and Docker Compose instructions, see docs/deployment.md. For security boundaries, see docs/security.md.
+
+
+## Reusable experiment templates
+
+The experiment builder can save the current scenario, policy, tick count, replication count and seed as a named template. Choose a saved template and click Load to restore its settings. Saving with the same name updates the existing template. Delete removes only the template, not completed experiment history. Templates are stored in the local SQLite catalog.
+
+## Cancelling an experiment
+
+While an experiment is queued or running, select Cancel run. The application requests termination of the native simulator process and records a cancelled terminal state. Cancelled runs do not expose CSV, bundle or report exports. Completed or failed runs cannot be cancelled. The local application still allows only one active run at a time.
+
+## Comparing historical experiments
+
+In the Matched experiment comparison panel, choose a reference and a candidate policy run. Both must be completed individual-policy runs with the same scenario, tick count, replication count and base seed. MASIE checks that each replication/seed pair exists in both CSVs before calculating candidate-minus-reference deltas.
+
+The comparison shows each policy's mean, paired mean delta, paired standard deviation and paired percentile range. A positive delta means the candidate metric is higher in this model run. It is not evidence of a measured real-world intervention effect.
+
+## Portable experiment bundles
+
+Completed experiments can be exported as a ZIP containing a versioned JSON manifest, the validated summary JSON and the original per-tick CSV. The manifest includes the application version, run configuration, timestamps, bundle format version, CSV byte count and SHA-256 digest.
+
+## Standalone research reports
+
+The HTML research report includes run provenance, configuration, per-policy metrics, paired deltas where available, a source CSV checksum and model limitations. It is self-contained and does not load third-party fonts, JavaScript or chart services. Treat its statistics as descriptive simulation outputs, not calibrated forecasts or operational advice.
