@@ -2,6 +2,40 @@
 
 All notable changes to MASIE are documented here.
 
+## [0.5.0] - 2026-12-27
+
+### Added
+
+- Editable run labels, up to eight normalized tags, research notes and pinned-run status in the local SQLite catalog.
+- Searchable history with scenario, policy, status and pinned filters, stable pagination and pinned-first ordering.
+- One-click reruns that copy the original configuration and record source-run lineage.
+- Multi-run completed-history ZIP archives with manifest metadata and SHA-256 checksums for every CSV and summary.
+- Deterministic percentile-bootstrap intervals for matched candidate-minus-reference mean deltas, with explicit interpretation caveats.
+- API, persistence, provenance, and Chromium desktop/mobile tests for the new research-workspace features.
+
+### Changed
+
+- Bumped CMake and application version to 0.5.0.
+- Extended the SQLite catalog to schema version 4 with a preserving metadata and run-lineage migration.
+- Updated browser history controls, annotation editor, archive export and comparison presentation.
+
+
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- Named experiment templates with validated save, update, load and delete operations.
+- Cancellation of queued/running simulations, native subprocess termination and a dedicated cancelled database state.
+- Historical experiment comparison using matched replication seeds and paired policy deltas.
+- Portable ZIP bundles with manifest, summary, original CSV and SHA-256 checksum.
+- Self-contained HTML research reports with run provenance, descriptive results, paired effects and caveats.
+- Expanded API unit tests and Chromium desktop/mobile browser acceptance for the new workflows and exports.
+
+### Changed
+
+- Bumped CMake and application version to 0.4.0.
+- Extended SQLite migrations to schema version 3.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

@@ -53,7 +53,7 @@ The configured data directory contains the versioned SQLite catalog, SQLite WAL/
 
 ### Updating the native installation
 
-Pull the desired repository branch, rebuild by running python app.py, and keep the data directory intact. SQLite schema changes are tracked with SQLite user_version. Future schema changes must introduce explicit migration logic instead of replacing the database.
+Pull the desired repository branch, rebuild by running python app.py, and keep the data directory intact. SQLite schema changes are tracked with SQLite user_version. Future schema changes must introduce explicit migration logic instead of replacing the database. Schema version 2 adds saved experiment templates, and schema version 3 adds the cancelled run state while preserving existing run records.
 
 ## Docker Compose
 

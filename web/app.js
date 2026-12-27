@@ -2,6 +2,7 @@
 
 const $ = (selector) => document.querySelector(selector);
 const state = { currentRunId: null, currentRecord: null, pollTimer: null, summary: null };
+const historyState = { offset: 0, limit: 25, total: 0, searchTimer: null };
 
 const scenarioDescriptions = {
   baseline: "A balanced regional system with essential services and moderate capacity constraints.",
@@ -53,7 +54,8 @@ function statusClass(status) {
     queued: "status-queued",
     running: "status-running",
     completed: "status-completed",
-    failed: "status-failed"
+    failed: "status-failed",
+    cancelled: "status-failed"
   })[status] || "status-idle";
 }
 
@@ -75,6 +77,8 @@ function setStatus(status) {
   const pill = $("#run-status");
   pill.className = "status-pill " + statusClass(status);
   pill.textContent = statusLabel(status);
+  const cancelButton = $("#cancel-run-button");
+  if (cancelButton) cancelButton.hidden = !["queued", "running"].includes(status);
 }
 
 function renderSummary(record) {
@@ -90,6 +94,7 @@ function renderSummary(record) {
   $("#detail-replications").textContent = String(summary.replications);
   $("#detail-tick").textContent = String(summary.final_tick);
   $("#run-id-label").textContent = "RUN " + record.id;
+  renderRunMetadata(record);
 
   const preferred = summary.policy === "all" ? "none" : summary.policy;
   const policies = [...new Set(summary.metrics.map(row => row.policy))];
@@ -106,6 +111,10 @@ function renderSummary(record) {
   renderPolicySummary(chartSelect.value);
   $("#csv-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/csv";
   $("#csv-download").hidden = false;
+  $("#bundle-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/bundle";
+  $("#bundle-download").hidden = false;
+  $("#report-download").href = "/api/runs/" + encodeURIComponent(record.id) + "/report";
+  $("#report-download").hidden = false;
 }
 
 function renderPolicySummary(policy) {
@@ -190,36 +199,204 @@ function renderRecord(record) {
   if (record.status === "completed" && record.summary) {
     renderSummary(record);
     clearAlert();
-  } else if (record.status === "failed") {
+  } else if (record.status === "failed" || record.status === "cancelled") {
     $("#empty-state").hidden = false;
     $("#run-details").hidden = true;
-    showAlert(record.error || "The simulation failed. Check the run record and application log.");
+    showAlert(record.error || (record.status === "cancelled" ? "Experiment cancelled." : "The simulation failed."));
+  }
+}
+
+
+function populateComparisonSelectors(runs) {
+  const completed = runs.filter(record => record.status === "completed" && record.policy !== "all");
+  for (const selectorId of ["#compare-reference", "#compare-candidate"]) {
+    const select = $(selectorId);
+    const previous = select.value;
+    select.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Select a completed run";
+    select.append(placeholder);
+    completed.forEach(record => {
+      const option = document.createElement("option");
+      option.value = record.id;
+      option.textContent = record.scenario + " · " + record.policy + " · " + record.id.slice(0, 8);
+      select.append(option);
+    });
+    if (completed.some(record => record.id === previous)) select.value = previous;
+  }
+}
+
+function renderRunMetadata(record) {
+  $("#run-label").value = record.label || "";
+  $("#run-tags").value = (record.tags || []).join(", ");
+  $("#run-notes").value = record.notes || "";
+  $("#run-pinned").checked = Boolean(record.pinned);
+  const source = record.source_run_id ? " · RERUN OF " + record.source_run_id.slice(0, 8).toUpperCase() : "";
+  $("#run-lineage").textContent = "RUN " + record.id.slice(0, 8).toUpperCase() + source;
+  $("#rerun-run-button").disabled = record.status === "queued" || record.status === "running";
+}
+
+async function saveRunMetadata() {
+  if (!state.currentRunId) return;
+  const payload = {
+    label: $("#run-label").value,
+    tags: $("#run-tags").value.split(",").map(value => value.trim()).filter(Boolean),
+    notes: $("#run-notes").value,
+    pinned: $("#run-pinned").checked
+  };
+  try {
+    const record = await api("/api/runs/" + encodeURIComponent(state.currentRunId) + "/metadata", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    state.currentRecord = record;
+    renderRunMetadata(record);
+    await loadHistory();
+    showAlert("Run annotations saved to the local experiment catalog.", "success");
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
+async function rerunSelectedExperiment() {
+  if (!state.currentRunId) return;
+  const sourceId = state.currentRunId;
+  const button = $("#rerun-run-button");
+  button.disabled = true;
+  button.textContent = "Starting rerun…";
+  try {
+    const record = await api("/api/runs/" + encodeURIComponent(sourceId) + "/rerun", { method: "POST" });
+    state.currentRunId = record.id;
+    renderRecord(record);
+    showAlert("A new run has been created with the source configuration and linked provenance.", "success");
+    await loadHistory();
+    await pollRun(record.id);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "↻ Rerun configuration";
+    showAlert(error.message);
+  }
+}
+
+function historyQuery() {
+  const query = new URLSearchParams();
+  query.set("limit", String(historyState.limit));
+  query.set("offset", String(historyState.offset));
+  for (const [field, selector] of [
+    ["q", "#history-search"],
+    ["scenario", "#history-scenario"],
+    ["policy", "#history-policy"],
+    ["status", "#history-status"]
+  ]) {
+    const value = $(selector).value.trim();
+    if (value) query.set(field, value);
+  }
+  if ($("#history-pinned").checked) query.set("pinned", "1");
+  return query.toString();
+}
+
+function updateHistoryPager(result) {
+  const first = result.total === 0 ? 0 : result.offset + 1;
+  const last = result.offset + result.runs.length;
+  $("#history-page-label").textContent = "Showing " + first + "–" + last + " of " + result.total;
+  $("#history-prev").disabled = result.offset === 0;
+  $("#history-next").disabled = !result.has_more;
+}
+
+function changeHistoryPage(delta) {
+  historyState.offset = Math.max(0, historyState.offset + delta * historyState.limit);
+  loadHistory();
+}
+
+async function compareSelectedRuns() {
+  const reference = $("#compare-reference").value;
+  const candidate = $("#compare-candidate").value;
+  if (!reference || !candidate) {
+    showAlert("Choose two completed experiment runs.");
+    return;
+  }
+  try {
+    const result = await api("/api/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_ids: [reference, candidate] })
+    });
+    $("#comparison-meta").textContent =
+      result.scenario + " · " + result.ticks + " ticks · " + result.replications +
+      " matched replications · " + result.reference.policy + " → " + result.candidate.policy;
+    const body = $("#comparison-body");
+    body.replaceChildren();
+    result.metrics.forEach(metric => {
+      const row = document.createElement("tr");
+      const interval = metric.delta_bootstrap_ci95 || [null, null];
+      const values = [
+        metricLabels[metric.metric] || metric.metric,
+        percent(metric.reference_mean),
+        percent(metric.candidate_mean),
+        (metric.delta_mean >= 0 ? "+" : "") + percent(metric.delta_mean),
+        percent(metric.delta_sample_sd),
+        (interval[0] >= 0 ? "+" : "") + percent(interval[0]) + " to " + (interval[1] >= 0 ? "+" : "") + percent(interval[1]),
+        (metric.delta_p05 >= 0 ? "+" : "") + percent(metric.delta_p05),
+        (metric.delta_p95 >= 0 ? "+" : "") + percent(metric.delta_p95),
+        String(metric.paired_comparisons)
+      ];
+      values.forEach(value => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      });
+      body.append(row);
+    });
+    $("#comparison-result").hidden = false;
+    clearAlert();
+  } catch (error) {
+    showAlert(error.message);
   }
 }
 
 async function loadHistory() {
   const body = $("#history-body");
   try {
-    const result = await api("/api/runs?limit=25");
+    const result = await api("/api/runs?" + historyQuery());
+    historyState.total = result.total;
     body.replaceChildren();
+    updateHistoryPager(result);
     if (!result.runs.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 7;
       td.className = "table-empty";
-      td.textContent = "No experiments yet. Configure your first run above.";
+      td.textContent = result.total === 0 && !$("#history-search").value
+        ? "No experiments yet. Configure your first run above."
+        : "No experiments match these history filters.";
       tr.append(td);
       body.append(tr);
       return;
     }
 
+    const comparisonHistory = await api("/api/runs?limit=50&status=completed");
+    populateComparisonSelectors(comparisonHistory.runs);
     result.runs.forEach(record => {
       const tr = document.createElement("tr");
       const runCell = document.createElement("td");
       const id = document.createElement("span");
       id.className = "small-run-id";
-      id.textContent = record.id.slice(0, 8).toUpperCase();
+      id.textContent = (record.pinned ? "★ " : "") + record.id.slice(0, 8).toUpperCase();
       runCell.append(id);
+      if (record.label) {
+        const label = document.createElement("small");
+        label.className = "history-label";
+        label.textContent = record.label;
+        runCell.append(label);
+      }
+      if (Array.isArray(record.tags) && record.tags.length) {
+        const tags = document.createElement("small");
+        tags.className = "history-tags";
+        tags.textContent = record.tags.join(" · ");
+        runCell.append(tags);
+      }
       const scenario = document.createElement("td");
       scenario.textContent = record.scenario;
       const policy = document.createElement("td");
@@ -250,6 +427,9 @@ async function loadHistory() {
     td.colSpan = 7;
     td.className = "table-empty";
     td.textContent = "Experiment history could not be loaded: " + error.message;
+    $("#history-page-label").textContent = "History unavailable";
+    $("#history-prev").disabled = true;
+    $("#history-next").disabled = true;
     tr.append(td);
     body.append(tr);
   }
@@ -287,6 +467,18 @@ async function pollRun(runId) {
   }
 }
 
+async function cancelCurrentRun() {
+  if (!state.currentRunId) return;
+  try {
+    const record = await api("/api/runs/" + encodeURIComponent(state.currentRunId) + "/cancel", { method: "POST" });
+    renderRecord(record);
+    showAlert("Cancellation requested. The simulator process is being stopped.", "success");
+    await pollRun(state.currentRunId);
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
 async function startExperiment(event) {
   event.preventDefault();
   clearAlert();
@@ -320,6 +512,91 @@ async function startExperiment(event) {
   }
 }
 
+
+const templateState = { items: [] };
+
+async function refreshTemplates() {
+  const result = await api("/api/templates");
+  templateState.items = result.templates;
+  const select = $("#template-select");
+  const selected = select.value;
+  select.replaceChildren();
+  if (!templateState.items.length) {
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = "No saved templates";
+    select.append(empty);
+    return;
+  }
+  templateState.items.forEach(item => {
+    const option = document.createElement("option");
+    option.value = item.id;
+    option.textContent = item.name;
+    select.append(option);
+  });
+  if (templateState.items.some(item => item.id === selected)) select.value = selected;
+}
+
+function currentConfiguration() {
+  return {
+    scenario: $("#scenario").value,
+    policy: $("#policy").value,
+    ticks: Number($("#ticks").value),
+    replications: Number($("#replications").value),
+    seed: Number($("#seed").value)
+  };
+}
+
+function applyConfiguration(configuration) {
+  $("#scenario").value = configuration.scenario;
+  $("#policy").value = configuration.policy;
+  $("#ticks").value = String(configuration.ticks);
+  $("#replications").value = String(configuration.replications);
+  $("#seed").value = String(configuration.seed);
+  $("#scenario-description").textContent = scenarioDescriptions[configuration.scenario] || "";
+}
+
+async function saveCurrentTemplate() {
+  const name = $("#template-name").value.trim();
+  try {
+    const item = await api("/api/templates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, configuration: currentConfiguration() })
+    });
+    await refreshTemplates();
+    $("#template-select").value = item.id;
+    showAlert("Experiment template saved.", "success");
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
+function loadSelectedTemplate() {
+  const selected = templateState.items.find(item => item.id === $("#template-select").value);
+  if (!selected) {
+    showAlert("Select a saved template first.");
+    return;
+  }
+  applyConfiguration(selected.configuration);
+  clearAlert();
+}
+
+async function deleteSelectedTemplate() {
+  const selected = templateState.items.find(item => item.id === $("#template-select").value);
+  if (!selected) {
+    showAlert("Select a saved template first.");
+    return;
+  }
+  try {
+    await api("/api/templates/" + encodeURIComponent(selected.id), { method: "DELETE" });
+    await refreshTemplates();
+    showAlert("Experiment template deleted.", "success");
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
 async function initialize() {
   try {
     const meta = await api("/api/meta");
@@ -330,16 +607,38 @@ async function initialize() {
   } catch (error) {
     showAlert("Application metadata could not be loaded: " + error.message);
   }
+  $("#cancel-run-button").addEventListener("click", cancelCurrentRun);
+  $("#save-template-button").addEventListener("click", saveCurrentTemplate);
+  $("#load-template-button").addEventListener("click", loadSelectedTemplate);
+  $("#delete-template-button").addEventListener("click", deleteSelectedTemplate);
   $("#scenario").addEventListener("change", () => {
     $("#scenario-description").textContent = scenarioDescriptions[$("#scenario").value] || "";
   });
   $("#experiment-form").addEventListener("submit", startExperiment);
   $("#refresh-history").addEventListener("click", loadHistory);
+  $("#compare-button").addEventListener("click", compareSelectedRuns);
+  $("#save-run-metadata-button").addEventListener("click", saveRunMetadata);
+  $("#rerun-run-button").addEventListener("click", rerunSelectedExperiment);
+  $("#history-prev").addEventListener("click", () => changeHistoryPage(-1));
+  $("#history-next").addEventListener("click", () => changeHistoryPage(1));
+  $("#history-search").addEventListener("input", () => {
+    if (historyState.searchTimer) clearTimeout(historyState.searchTimer);
+    historyState.searchTimer = setTimeout(() => {
+      historyState.offset = 0;
+      loadHistory();
+    }, 250);
+  });
+  for (const selector of ["#history-scenario", "#history-policy", "#history-status", "#history-pinned"]) {
+    $(selector).addEventListener("change", () => {
+      historyState.offset = 0;
+      loadHistory();
+    });
+  }
   $("#chart-policy").addEventListener("change", event => renderPolicySummary(event.target.value));
   window.addEventListener("resize", () => {
     if (state.summary) renderPolicySummary($("#chart-policy").value);
   });
-  await loadHistory();
+  await Promise.all([loadHistory(), refreshTemplates()]);
 }
 
 document.addEventListener("DOMContentLoaded", initialize);

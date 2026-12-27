@@ -1,4 +1,8 @@
 import csv
+import hashlib
+import io
+import json
+import zipfile
 import http.client
 import json
 import subprocess
@@ -40,7 +44,7 @@ class ExperimentStudioTests(unittest.TestCase):
     def fake_runner(self, binary, arguments, timeout):
         if self.block_runner:
             self.started.set()
-            self.release_runner.wait(timeout=3)
+            self.release_runner.wait(timeout=15)
 
         scenario = arguments[arguments.index("--scenario") + 1]
         policy = arguments[arguments.index("--policy") + 1]
@@ -99,7 +103,7 @@ class ExperimentStudioTests(unittest.TestCase):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             status, record, _ = self.request("GET", f"/api/runs/{run_id}")
-            if status == 200 and record["status"] in {"completed", "failed"}:
+            if status == 200 and record["status"] in {"completed", "failed", "cancelled"}:
                 return record
             time.sleep(0.02)
         self.fail("Experiment did not reach a terminal state before the test timeout.")
@@ -187,6 +191,52 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("Choose one of", body["error"])
 
+
+    def test_templates_can_be_saved_updated_loaded_and_deleted(self):
+        payload = {
+            "name": "Stress baseline",
+            "configuration": {
+                "scenario": "stress", "policy": "all", "ticks": 12, "replications": 5, "seed": 2026
+            },
+        }
+        status, saved, _ = self.request(
+            "POST", "/api/templates", payload, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(saved["name"], "Stress baseline")
+        self.assertEqual(saved["configuration"]["scenario"], "stress")
+
+        status, listed, _ = self.request("GET", "/api/templates")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["templates"]), 1)
+        self.assertEqual(listed["templates"][0]["id"], saved["id"])
+
+        payload["name"] = "stress baseline"
+        payload["configuration"]["policy"] = "combined"
+        status, updated, _ = self.request(
+            "POST", "/api/templates", payload, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(updated["id"], saved["id"])
+        self.assertEqual(updated["configuration"]["policy"], "combined")
+
+        status, deleted, _ = self.request(
+            "DELETE", f"/api/templates/{saved['id']}", headers={"Origin": self.origin}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(deleted["deleted"])
+
+    def test_templates_reject_invalid_configuration_and_name(self):
+        for payload in [
+            {"name": "", "configuration": {}},
+            {"name": "Bad", "configuration": {"scenario": "unknown"}},
+            {"name": "x" * 65, "configuration": {}},
+        ]:
+            status, body, _ = self.request(
+                "POST", "/api/templates", payload, {"Origin": self.origin}
+            )
+            self.assertEqual(status, 400)
+
     def test_experiment_completes_persists_and_exports_csv(self):
         status, accepted, _ = self.post_run({
             "scenario": "stress", "policy": "combined", "ticks": 4, "replications": 3, "seed": 2026
@@ -244,6 +294,112 @@ class ExperimentStudioTests(unittest.TestCase):
         self.release_runner.set()
         self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
 
+
+    def test_running_experiment_can_be_cancelled(self):
+        self.block_runner = True
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 3, "replications": 1, "seed": 1
+        })
+        self.assertEqual(status, 202)
+        self.assertTrue(self.started.wait(timeout=2))
+        status, cancelling, _ = self.request(
+            "POST",
+            f"/api/runs/{accepted['id']}/cancel",
+            headers={"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(cancelling["status"], "running")
+        self.release_runner.set()
+        record = self.wait_for_run(accepted["id"], timeout=15)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertIn("cancelled", record["error"])
+        self.assertIsNone(self.server.application.export_path(accepted["id"]))
+
+    def test_completed_experiment_cannot_be_cancelled(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 12
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+        status, body, _ = self.request(
+            "POST",
+            f"/api/runs/{accepted['id']}/cancel",
+            headers={"Origin": self.origin},
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("Only queued or running", body["error"])
+
+
+    def test_matched_run_comparison_returns_paired_policy_effects(self):
+        completed = []
+        for policy in ("none", "combined"):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 3, "replications": 2, "seed": 2026
+            })
+            self.assertEqual(status, 202)
+            completed.append(self.wait_for_run(accepted["id"]))
+        status, result, _ = self.request(
+            "POST",
+            "/api/compare",
+            {"run_ids": [completed[0]["id"], completed[1]["id"]]},
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["reference"]["policy"], "none")
+        self.assertEqual(result["candidate"]["policy"], "combined")
+        service = next(item for item in result["metrics"] if item["metric"] == "service_level")
+        self.assertEqual(service["paired_comparisons"], 2)
+        self.assertAlmostEqual(service["delta_mean"], 0.0)
+
+    def test_comparison_rejects_unmatched_experiment_configuration(self):
+        first_status, first, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 7
+        })
+        self.assertEqual(first_status, 202)
+        self.assertEqual(self.wait_for_run(first["id"])["status"], "completed")
+        second_status, second, _ = self.post_run({
+            "scenario": "growth", "policy": "combined", "ticks": 2, "replications": 1, "seed": 7
+        })
+        self.assertEqual(second_status, 202)
+        self.assertEqual(self.wait_for_run(second["id"])["status"], "completed")
+        status, body, _ = self.request(
+            "POST", "/api/compare", {"run_ids": [first["id"], second["id"]]}, {"Origin": self.origin}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("same scenario", body["error"])
+
+
+    def test_portable_bundle_contains_manifest_summary_csv_and_checksum(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 3, "replications": 2, "seed": 77
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        self.assertEqual(record["status"], "completed")
+        bundle = self.server.application.build_bundle(record["id"])
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            self.assertEqual(set(archive.namelist()), {"manifest.json", "summary.json", "results.csv"})
+            manifest = json.loads(archive.read("manifest.json"))
+            summary = json.loads(archive.read("summary.json"))
+            csv_data = archive.read("results.csv")
+        self.assertEqual(manifest["bundle_format"], "masie-experiment-bundle")
+        self.assertEqual(manifest["run"]["id"], record["id"])
+        self.assertEqual(manifest["files"]["results.csv"]["sha256"], hashlib.sha256(csv_data).hexdigest())
+        self.assertEqual(summary["replications"], 2)
+
+    def test_standalone_report_includes_metrics_provenance_and_limitations(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "stress", "policy": "combined", "ticks": 3, "replications": 2, "seed": 77
+        })
+        self.assertEqual(status, 202)
+        record = self.wait_for_run(accepted["id"])
+        report = self.server.application.render_report(record["id"])
+        self.assertIn("<!doctype html>", report)
+        self.assertIn("Overall service level", report)
+        self.assertIn("Original CSV SHA-256", report)
+        self.assertIn("not calibrated prediction intervals", report)
+        self.assertNotIn("https://", report)
+
     def test_csv_export_is_not_available_for_unknown_runs(self):
         status, body, _ = self.request("GET", "/api/runs/00000000-0000-0000-0000-000000000000/csv")
         self.assertEqual(status, 404)
@@ -264,6 +420,128 @@ class ExperimentStudioTests(unittest.TestCase):
         record = restarted.get_run(run_id)
         self.assertEqual(record["status"], "failed")
         self.assertIn("restarted", record["error"])
+
+
+    def test_run_annotations_are_validated_searchable_and_pinned(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 91
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+
+        status, record, _ = self.request(
+            "PATCH",
+            f"/api/runs/{accepted['id']}/metadata",
+            {
+                "label": "  Paper baseline  ",
+                "tags": ["reviewed", "paper-1", "REVIEWED"],
+                "notes": "Primary baseline for the manuscript.",
+                "pinned": True,
+            },
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(record["label"], "Paper baseline")
+        self.assertEqual(record["tags"], ["reviewed", "paper-1"])
+        self.assertTrue(record["pinned"])
+
+        result = self.server.application.search_runs(
+            limit=1, scenario="baseline", policy="none", status="completed",
+            query="paper baseline", pinned_only=True
+        )
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["runs"][0]["id"], accepted["id"])
+        self.assertFalse(result["has_more"])
+
+        status, body, _ = self.request(
+            "PATCH",
+            f"/api/runs/{accepted['id']}/metadata",
+            {"tags": ["bad\n tag"]},
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 400)
+
+    def test_history_filters_return_stable_pages_and_totals(self):
+        run_ids = []
+        for policy, seed in (("none", 11), ("combined", 12)):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 2, "replications": 1, "seed": seed
+            })
+            self.assertEqual(status, 202)
+            self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+            run_ids.append(accepted["id"])
+        first = self.server.application.search_runs(limit=1, scenario="stress", status="completed", offset=0)
+        second = self.server.application.search_runs(limit=1, scenario="stress", status="completed", offset=1)
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(len(first["runs"]), 1)
+        self.assertEqual(len(second["runs"]), 1)
+        self.assertNotEqual(first["runs"][0]["id"], second["runs"][0]["id"])
+        self.assertFalse(first["has_more"] is False)
+        self.assertFalse(second["has_more"])
+
+    def test_rerun_preserves_configuration_and_records_lineage(self):
+        status, source, _ = self.post_run({
+            "scenario": "recovery", "policy": "microgrid", "ticks": 3, "replications": 2, "seed": 606
+        })
+        self.assertEqual(status, 202)
+        original = self.wait_for_run(source["id"])
+        self.assertEqual(original["status"], "completed")
+
+        status, rerun, _ = self.request(
+            "POST", f"/api/runs/{source['id']}/rerun", headers={"Origin": self.origin}
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(rerun["source_run_id"], source["id"])
+        for field in ("scenario", "policy", "ticks", "replications", "seed"):
+            self.assertEqual(rerun[field], original[field])
+        completed = self.wait_for_run(rerun["id"])
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(completed["source_run_id"], source["id"])
+
+    def test_history_archive_contains_verified_csv_and_summary_files(self):
+        completed = []
+        for policy, seed in (("none", 17), ("conservation", 18)):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 2, "replications": 1, "seed": seed
+            })
+            self.assertEqual(status, 202)
+            completed.append(self.wait_for_run(accepted["id"]))
+        archive_bytes = self.server.application.build_history_bundle()
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            names = set(archive.namelist())
+            self.assertIn("README.txt", names)
+            self.assertIn("manifest.json", names)
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual(manifest["bundle_format"], "masie-history-archive")
+            self.assertEqual(manifest["included_runs"], 2)
+            for record in completed:
+                entry = next(item for item in manifest["runs"] if item["id"] == record["id"])
+                csv_data = archive.read(f"runs/{record['id']}/results.csv")
+                summary_data = archive.read(f"runs/{record['id']}/summary.json")
+                self.assertEqual(
+                    entry["files"]["results.csv"]["sha256"],
+                    hashlib.sha256(csv_data).hexdigest(),
+                )
+                self.assertEqual(
+                    entry["files"]["summary.json"]["sha256"],
+                    hashlib.sha256(summary_data).hexdigest(),
+                )
+
+    def test_matched_comparison_includes_deterministic_bootstrap_interval(self):
+        records = []
+        for policy in ("none", "combined"):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 2, "replications": 3, "seed": 909
+            })
+            self.assertEqual(status, 202)
+            records.append(self.wait_for_run(accepted["id"]))
+        first = self.server.application.compare_runs([records[0]["id"], records[1]["id"]])
+        second = self.server.application.compare_runs([records[0]["id"], records[1]["id"]])
+        self.assertEqual(first, second)
+        for metric in first["metrics"]:
+            interval = metric["delta_bootstrap_ci95"]
+            self.assertEqual(len(interval), 2)
+            self.assertLessEqual(interval[0], interval[1])
 
 
 if __name__ == "__main__":

@@ -42,3 +42,25 @@
 - Application history/exports are persisted locally. Users should back up the configured data directory or Docker volume.
 - A Playwright Chromium acceptance test now runs against the containerized app at desktop and mobile viewport sizes. It submits an all-policy experiment, validates rendered results and paired comparisons, and checks CSV download. This is automated browser acceptance, not a claim of manual physical-device testing.
 - The simulation remains an illustrative research model and is not validated for live infrastructure operations.
+
+
+## MASIE 0.4.0 follow-on branch
+
+- Added reusable named experiment templates with validated settings and SQLite persistence.
+- Added cancellation of queued/running experiments, native subprocess termination, a cancelled terminal state and a preserving SQLite migration.
+- Added matched-seed comparisons between completed historical experiments.
+- Added portable ZIP bundles with a versioned manifest and SHA-256 checksum for the original CSV.
+- Added self-contained HTML reports with configuration, descriptive results, paired deltas and model caveats.
+- Added application tests and expanded Playwright desktop/mobile browser acceptance for templates, comparisons and research exports.
+- This 0.4.0 work is on branch agent/masie-next-five-developments-2026-12-26 and is not merged into main.
+
+
+## MASIE 0.5.0 research workspace branch
+
+- Added schema-v4 run annotations: labels, normalized tags, research notes, pinned state, updated timestamp and source-run lineage.
+- Added searchable and paginated run history with parameterized scenario, policy, status, text and pinned filters; pinned runs sort first.
+- Added configuration-preserving reruns with explicit parent-run provenance.
+- Added a multi-run completed-history ZIP archive with per-file SHA-256 checksums and size/count limits.
+- Added deterministic percentile-bootstrap intervals to matched-run comparisons, with clear descriptive-only interpretation limits.
+- Added automated API and Chromium browser coverage for annotations, filters, archive downloads, rerun lineage and mobile layout.
+- This work is on branch agent/masie-v05-research-workspace-2026-12-27 and is stacked on the unmerged 0.4.0 development branch.

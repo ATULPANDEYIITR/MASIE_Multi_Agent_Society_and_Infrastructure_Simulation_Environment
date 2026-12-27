@@ -47,12 +47,13 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
-            "form-action 'self'; frame-ancestors 'none'; object-src 'none'",
-        )
+        if not (extra and "Content-Security-Policy" in extra):
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+                "form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+            )
         if extra:
             for key, value in extra.items():
                 self.send_header(key, value)
@@ -141,21 +142,51 @@ class RequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/templates":
+            self._json(200, {"templates": self.server.application.list_templates()})
+            return
+        if path == "/api/exports/history":
+            try:
+                body = self.server.application.build_history_bundle()
+            except ValueError as error:
+                self._error(404, str(error))
+                return
+            self._send(
+                200,
+                body,
+                "application/zip",
+                {"Content-Disposition": 'attachment; filename="masie-history-archive.zip"'},
+            )
+            return
         if path == "/api/runs":
             query = parse_qs(parsed.query)
             try:
-                limit = int(query.get("limit", ["20"])[0])
-            except ValueError:
-                self._error(400, "The history limit must be an integer.")
+                limit = int(query.get("limit", ["25"])[0])
+                offset = int(query.get("offset", ["0"])[0])
+                pinned_value = query.get("pinned", ["0"])[0].lower()
+                if pinned_value not in {"0", "1", "true", "false"}:
+                    raise ValueError("Pinned filter must be 0 or 1.")
+                result = self.server.application.search_runs(
+                    limit=limit,
+                    offset=offset,
+                    scenario=query.get("scenario", [None])[0] or None,
+                    policy=query.get("policy", [None])[0] or None,
+                    status=query.get("status", [None])[0] or None,
+                    query=query.get("q", [""])[0],
+                    pinned_only=pinned_value in {"1", "true"},
+                )
+            except (ValueError, TypeError) as error:
+                self._error(400, str(error))
                 return
-            self._json(200, {"runs": self.server.application.list_runs(limit)})
+            self._json(200, result)
             return
 
         import re
-        match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})(/csv)?", path)
+        match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})(?:/(csv|bundle|report))?", path)
         if match:
             run_id = match.group(1)
-            if match.group(2):
+            asset = match.group(2)
+            if asset == "csv":
                 csv_path = self.server.application.export_path(run_id)
                 if csv_path is None:
                     self._error(404, "CSV export is not available for this run.")
@@ -166,6 +197,35 @@ class RequestHandler(BaseHTTPRequestHandler):
                     body,
                     "text/csv; charset=utf-8",
                     {"Content-Disposition": f'attachment; filename="masie-{run_id}.csv"'},
+                )
+                return
+            if asset == "bundle":
+                try:
+                    body = self.server.application.build_bundle(run_id)
+                except ValueError as error:
+                    self._error(404, str(error))
+                    return
+                self._send(
+                    200,
+                    body,
+                    "application/zip",
+                    {"Content-Disposition": f'attachment; filename="masie-{run_id}-bundle.zip"'},
+                )
+                return
+            if asset == "report":
+                try:
+                    body = self.server.application.render_report(run_id).encode("utf-8")
+                except ValueError as error:
+                    self._error(404, str(error))
+                    return
+                self._send(
+                    200,
+                    body,
+                    "text/html; charset=utf-8",
+                    {
+                        "Content-Disposition": f'attachment; filename="masie-{run_id}-report.html"',
+                        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+                    },
                 )
                 return
             record = self.server.application.get_run(run_id)
@@ -199,11 +259,61 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not self._guard(require_origin=True):
             return
         parsed = urlsplit(self.path)
-        if parsed.path != "/api/runs":
-            self._error(404, "Route not found.")
+        import re
+        rerun_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/rerun", parsed.path)
+        if rerun_match:
+            try:
+                record = self.server.application.rerun_run(rerun_match.group(1))
+            except ValueError as error:
+                self._error(400, str(error))
+                return
+            except RuntimeError as error:
+                self._error(409, str(error))
+                return
+            except Exception:
+                self._error(500, "The experiment could not be re-run.")
+                return
+            if record is None:
+                self._error(404, "Source experiment not found.")
+                return
+            self._json(202, record)
             return
+
+        cancel_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/cancel", parsed.path)
+        if cancel_match:
+            try:
+                record = self.server.application.cancel_run(cancel_match.group(1))
+            except ValueError as error:
+                self._error(409, str(error))
+                return
+            except Exception:
+                self._error(500, "The experiment could not be cancelled.")
+                return
+            if record is None:
+                self._error(404, "Experiment not found.")
+                return
+            self._json(200, record)
+            return
+
         try:
             payload = self._read_json()
+            if parsed.path == "/api/compare":
+                if not isinstance(payload, dict) or set(payload) != {"run_ids"}:
+                    self._error(400, "Comparison request must contain only run_ids.")
+                    return
+                comparison = self.server.application.compare_runs(payload["run_ids"])
+                self._json(200, comparison)
+                return
+            if parsed.path == "/api/templates":
+                template = self.server.application.save_template(
+                    payload.get("name") if isinstance(payload, dict) else None,
+                    payload.get("configuration") if isinstance(payload, dict) else None,
+                )
+                self._json(201, template)
+                return
+            if parsed.path != "/api/runs":
+                self._error(404, "Route not found.")
+                return
             record = self.server.application.start_run(payload)
         except ValueError as error:
             self._error(400, str(error))
@@ -215,6 +325,43 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._error(500, "The application could not start this experiment.")
             return
         self._json(202, record)
+
+
+    def do_PATCH(self) -> None:
+        if not self._guard(require_origin=True):
+            return
+        import re
+        match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/metadata", urlsplit(self.path).path)
+        if not match:
+            self._error(404, "Route not found.")
+            return
+        try:
+            payload = self._read_json()
+            record = self.server.application.update_run_metadata(match.group(1), payload)
+        except ValueError as error:
+            self._error(400, str(error))
+            return
+        except Exception:
+            self._error(500, "Run metadata could not be saved.")
+            return
+        if record is None:
+            self._error(404, "Experiment not found.")
+            return
+        self._json(200, record)
+
+    def do_DELETE(self) -> None:
+        if not self._guard(require_origin=True):
+            return
+        import re
+        match = re.fullmatch(r"/api/templates/([0-9a-fA-F-]{36})", urlsplit(self.path).path)
+        if not match:
+            self._error(404, "Route not found.")
+            return
+        deleted = self.server.application.delete_template(match.group(1))
+        if not deleted:
+            self._error(404, "Template not found.")
+            return
+        self._json(200, {"deleted": True})
 
     def do_HEAD(self) -> None:
         self.do_GET()
