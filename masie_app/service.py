@@ -7,6 +7,7 @@ import hashlib
 import html
 import io
 import json
+import random
 import sqlite3
 import zipfile
 from contextlib import contextmanager
@@ -28,6 +29,8 @@ MAX_REPLICATIONS = 100
 MAX_SEED = (1 << 64) - 1
 MAX_EXPORT_BYTES = 128 * 1024 * 1024
 RUN_TIMEOUT_SECONDS = 900
+MAX_HISTORY_BUNDLE_RUNS = 250
+MAX_HISTORY_BUNDLE_BYTES = 256 * 1024 * 1024
 
 
 def utc_now() -> str:
@@ -125,7 +128,7 @@ class ApplicationService:
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise RuntimeError(f"Unsupported MASIE application database version: {version}")
             if version == 0:
                 connection.executescript(
@@ -218,6 +221,21 @@ class ApplicationService:
                 connection.execute("PRAGMA user_version = 3")
                 version = 3
 
+
+            if version == 3:
+                connection.execute("ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+                connection.execute("ALTER TABLE runs ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+                connection.execute("ALTER TABLE runs ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+                connection.execute("ALTER TABLE runs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))")
+                connection.execute("ALTER TABLE runs ADD COLUMN source_run_id TEXT")
+                connection.execute("ALTER TABLE runs ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_runs_pinned_created_at ON runs(pinned DESC, created_at DESC)"
+                )
+                connection.execute("UPDATE runs SET updated_at = created_at WHERE updated_at = ''")
+                connection.execute("PRAGMA user_version = 4")
+                version = 4
+
             connection.execute(
                 """
                 UPDATE runs
@@ -233,8 +251,11 @@ class ApplicationService:
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         item = dict(row)
         summary = item.pop("summary_json", None)
+        tags = item.pop("tags_json", "[]")
         item.pop("csv_file", None)
         item["summary"] = json.loads(summary) if summary else None
+        item["tags"] = json.loads(tags) if tags else []
+        item["pinned"] = bool(item.get("pinned", 0))
         return item
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
@@ -242,13 +263,139 @@ class ApplicationService:
             row = connection.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
         return self._row_to_dict(row) if row else None
 
-    def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
+    def search_runs(
+        self,
+        limit: int = 25,
+        offset: int = 0,
+        scenario: str | None = None,
+        policy: str | None = None,
+        status: str | None = None,
+        query: str | None = None,
+        pinned_only: bool = False,
+    ) -> dict[str, Any]:
         limit = max(1, min(int(limit), 50))
+        offset = max(0, min(int(offset), 1_000_000))
+        if scenario and scenario not in SCENARIOS:
+            raise ValueError("Unsupported scenario filter.")
+        if policy and policy not in POLICIES:
+            raise ValueError("Unsupported policy filter.")
+        allowed_statuses = {"queued", "running", "completed", "failed", "cancelled"}
+        if status and status not in allowed_statuses:
+            raise ValueError("Unsupported run status filter.")
+        if not isinstance(pinned_only, bool):
+            raise ValueError("Pinned filter must be boolean.")
+        needle = query.strip() if isinstance(query, str) else ""
+        if len(needle) > 80 or any(ord(character) < 32 for character in needle):
+            raise ValueError("History search must be at most 80 printable characters.")
+
+        clauses: list[str] = []
+        parameters: list[Any] = []
+        if scenario:
+            clauses.append("scenario = ?")
+            parameters.append(scenario)
+        if policy:
+            clauses.append("policy = ?")
+            parameters.append(policy)
+        if status:
+            clauses.append("status = ?")
+            parameters.append(status)
+        if pinned_only:
+            clauses.append("pinned = 1")
+        if needle:
+            pattern = "%" + needle.lower() + "%"
+            clauses.append("(lower(id) LIKE ? OR lower(label) LIKE ? OR lower(notes) LIKE ? OR lower(tags_json) LIKE ?)")
+            parameters.extend([pattern, pattern, pattern, pattern])
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._connection() as connection:
+            total = connection.execute("SELECT COUNT(*) FROM runs" + where, parameters).fetchone()[0]
             rows = connection.execute(
-                "SELECT * FROM runs ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)
+                "SELECT * FROM runs" + where +
+                " ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ? OFFSET ?",
+                [*parameters, limit, offset],
             ).fetchall()
-        return [self._row_to_dict(row) for row in rows]
+        runs = [self._row_to_dict(row) for row in rows]
+        return {
+            "runs": runs,
+            "total": int(total),
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + len(runs) < int(total),
+        }
+
+    def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
+        return self.search_runs(limit=limit)["runs"]
+
+    def update_run_metadata(self, run_id: str, payload: Any) -> dict[str, Any] | None:
+        if not isinstance(payload, dict) or not payload:
+            raise ValueError("Run metadata must be a non-empty JSON object.")
+        allowed = {"label", "tags", "notes", "pinned"}
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            raise ValueError("Unsupported run metadata fields: " + ", ".join(unknown))
+        updates: dict[str, Any] = {}
+        if "label" in payload:
+            label = payload["label"]
+            if not isinstance(label, str):
+                raise ValueError("Run label must be text.")
+            label = label.strip()
+            if len(label) > 100 or any(ord(character) < 32 or ord(character) == 127 for character in label):
+                raise ValueError("Run label must be at most 100 printable characters.")
+            updates["label"] = label
+        if "tags" in payload:
+            tags = payload["tags"]
+            if not isinstance(tags, list) or len(tags) > 8:
+                raise ValueError("Provide at most eight run tags.")
+            normalized_tags: list[str] = []
+            seen: set[str] = set()
+            for tag in tags:
+                if not isinstance(tag, str):
+                    raise ValueError("Each run tag must be text.")
+                clean = tag.strip()
+                if not clean or len(clean) > 24 or any(ord(character) < 32 or ord(character) == 127 for character in clean):
+                    raise ValueError("Each run tag must contain 1-24 printable characters.")
+                key = clean.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    normalized_tags.append(clean)
+            updates["tags_json"] = json.dumps(normalized_tags, ensure_ascii=False)
+        if "notes" in payload:
+            notes = payload["notes"]
+            if not isinstance(notes, str) or len(notes) > 2000:
+                raise ValueError("Run notes must be text up to 2,000 characters.")
+            if any((ord(character) < 32 and character not in "\n\r\t") or ord(character) == 127 for character in notes):
+                raise ValueError("Run notes contain unsupported control characters.")
+            updates["notes"] = notes.strip()
+        if "pinned" in payload:
+            if not isinstance(payload["pinned"], bool):
+                raise ValueError("Pinned must be true or false.")
+            updates["pinned"] = int(payload["pinned"])
+        if not updates:
+            raise ValueError("No run metadata fields were supplied.")
+
+        assignments = ", ".join(f"{column} = ?" for column in updates)
+        values = list(updates.values())
+        values.extend([utc_now(), run_id])
+        with self._connection() as connection:
+            cursor = connection.execute(
+                f"UPDATE runs SET {assignments}, updated_at = ? WHERE id = ?",
+                values,
+            )
+            if cursor.rowcount == 0:
+                return None
+        return self.get_run(run_id)
+
+    def rerun_run(self, source_run_id: str) -> dict[str, Any] | None:
+        source = self.get_run(source_run_id)
+        if source is None:
+            return None
+        configuration = {
+            "scenario": source["scenario"],
+            "policy": source["policy"],
+            "ticks": source["ticks"],
+            "replications": source["replications"],
+            "seed": int(source["seed"]),
+        }
+        return self.start_run(configuration, source_run_id=source_run_id)
 
     def list_templates(self) -> list[dict[str, Any]]:
         with self._connection() as connection:
@@ -341,6 +488,30 @@ class ApplicationService:
                     }
         return observations
 
+    @staticmethod
+    def _bootstrap_mean_interval(values: list[float], seed_material: str) -> list[float]:
+        """Return a deterministic percentile-bootstrap interval for the paired mean."""
+        if not values:
+            raise ValueError("At least one paired observation is required.")
+        if len(values) == 1:
+            return [values[0], values[0]]
+        seed = int(hashlib.sha256(seed_material.encode("utf-8")).hexdigest()[:16], 16)
+        generator = random.Random(seed)
+        means = [
+            sum(generator.choices(values, k=len(values))) / len(values)
+            for _ in range(2000)
+        ]
+        means.sort()
+
+        def quantile(probability: float) -> float:
+            position = probability * (len(means) - 1)
+            lower = int(position)
+            upper = min(lower + 1, len(means) - 1)
+            fraction = position - lower
+            return means[lower] + (means[upper] - means[lower]) * fraction
+
+        return [quantile(0.025), quantile(0.975)]
+
     def compare_runs(self, run_ids: Any) -> dict[str, Any]:
         """Compare two matched-seed completed experiments using paired metric differences."""
         if not isinstance(run_ids, list) or len(run_ids) != 2:
@@ -396,6 +567,9 @@ class ApplicationService:
                     "delta_p05": delta_stats["p05"],
                     "delta_median": delta_stats["median"],
                     "delta_p95": delta_stats["p95"],
+                    "delta_bootstrap_ci95": self._bootstrap_mean_interval(
+                        deltas, reference["id"] + candidate["id"] + metric
+                    ),
                     "paired_comparisons": len(shared_keys),
                 }
             )
@@ -407,8 +581,89 @@ class ApplicationService:
             "reference": {"id": reference["id"], "policy": reference["policy"]},
             "candidate": {"id": candidate["id"], "policy": candidate["policy"]},
             "metrics": metric_results,
-            "interpretation": "Delta is candidate minus reference for matched replication seeds.",
+            "interpretation": (
+                "Delta is candidate minus reference for matched replication seeds. "
+                "The percentile-bootstrap interval is a descriptive resampling summary, not a calibrated "
+                "real-world confidence interval or causal-effect estimate."
+            ),
         }
+
+    def build_history_bundle(self) -> bytes:
+        """Archive up to 250 latest completed runs with per-file SHA-256 provenance."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM runs WHERE status='completed' ORDER BY created_at DESC, id DESC LIMIT ?",
+                (MAX_HISTORY_BUNDLE_RUNS + 1,),
+            ).fetchall()
+        truncated = len(rows) > MAX_HISTORY_BUNDLE_RUNS
+        rows = rows[:MAX_HISTORY_BUNDLE_RUNS]
+        entries: list[dict[str, Any]] = []
+        payloads: list[tuple[str, bytes, bytes]] = []
+        total_bytes = 0
+        for row in rows:
+            record = self._row_to_dict(row)
+            try:
+                safe_id = str(uuid.UUID(record["id"]))
+            except (ValueError, TypeError, AttributeError):
+                continue
+            csv_path = self.export_path(safe_id)
+            if csv_path is None:
+                continue
+            csv_bytes = csv_path.read_bytes()
+            summary_bytes = json.dumps(record["summary"], indent=2, allow_nan=False).encode("utf-8")
+            total_bytes += len(csv_bytes) + len(summary_bytes)
+            if total_bytes > MAX_HISTORY_BUNDLE_BYTES:
+                raise ValueError("History archive exceeds the 256 MiB uncompressed export limit.")
+            folder = "runs/" + safe_id + "/"
+            payloads.append((folder, csv_bytes, summary_bytes))
+            entries.append({
+                "id": safe_id,
+                "label": record.get("label", ""),
+                "tags": record.get("tags", []),
+                "pinned": bool(record.get("pinned")),
+                "scenario": record["scenario"],
+                "policy": record["policy"],
+                "ticks": record["ticks"],
+                "replications": record["replications"],
+                "seed": record["seed"],
+                "created_at": record["created_at"],
+                "finished_at": record["finished_at"],
+                "source_run_id": record.get("source_run_id"),
+                "files": {
+                    "results.csv": {
+                        "bytes": len(csv_bytes),
+                        "sha256": hashlib.sha256(csv_bytes).hexdigest(),
+                    },
+                    "summary.json": {
+                        "bytes": len(summary_bytes),
+                        "sha256": hashlib.sha256(summary_bytes).hexdigest(),
+                    },
+                },
+            })
+        if not entries:
+            raise ValueError("No completed experiment exports are available for archiving.")
+        manifest = {
+            "bundle_format": "masie-history-archive",
+            "bundle_version": 1,
+            "application_version": __version__,
+            "created_at": utc_now(),
+            "included_runs": len(entries),
+            "truncated": truncated,
+            "runs": entries,
+        }
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("README.txt", (
+                "MASIE completed experiment history archive\n"
+                "Each runs/<run-id>/ folder contains the original validated results.csv and summary.json.\n"
+                "Verify each file using the SHA-256 values in manifest.json.\n"
+                "The archive contains model outputs, not calibrated real-world forecasts.\n"
+            ))
+            archive.writestr("manifest.json", json.dumps(manifest, indent=2, allow_nan=False))
+            for folder, csv_bytes, summary_bytes in payloads:
+                archive.writestr(folder + "results.csv", csv_bytes)
+                archive.writestr(folder + "summary.json", summary_bytes)
+        return buffer.getvalue()
 
     def build_bundle(self, run_id: str) -> bytes:
         """Create a portable ZIP containing a manifest, summary and the original CSV."""
@@ -556,8 +811,15 @@ class ApplicationService:
             return None
         return path
 
-    def start_run(self, raw_request: Any) -> dict[str, Any]:
+    def start_run(self, raw_request: Any, source_run_id: str | None = None) -> dict[str, Any]:
         payload = validate_run_request(raw_request)
+        if source_run_id is not None:
+            try:
+                source_run_id = str(uuid.UUID(source_run_id))
+            except (ValueError, TypeError, AttributeError) as error:
+                raise ValueError("Source experiment identifier is invalid.") from error
+            if self.get_run(source_run_id) is None:
+                raise ValueError("Source experiment does not exist.")
         run_id = str(uuid.uuid4())
         created_at = utc_now()
 
@@ -572,8 +834,9 @@ class ApplicationService:
                 connection.execute(
                     """
                     INSERT INTO runs (
-                        id, scenario, policy, ticks, replications, seed, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)
+                        id, scenario, policy, ticks, replications, seed, status, created_at,
+                        source_run_id, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)
                     """,
                     (
                         run_id,
@@ -582,6 +845,8 @@ class ApplicationService:
                         payload["ticks"],
                         payload["replications"],
                         str(payload["seed"]),
+                        created_at,
+                        source_run_id,
                         created_at,
                     ),
                 )

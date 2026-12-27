@@ -145,14 +145,40 @@ class RequestHandler(BaseHTTPRequestHandler):
         if path == "/api/templates":
             self._json(200, {"templates": self.server.application.list_templates()})
             return
+        if path == "/api/exports/history":
+            try:
+                body = self.server.application.build_history_bundle()
+            except ValueError as error:
+                self._error(404, str(error))
+                return
+            self._send(
+                200,
+                body,
+                "application/zip",
+                {"Content-Disposition": 'attachment; filename="masie-history-archive.zip"'},
+            )
+            return
         if path == "/api/runs":
             query = parse_qs(parsed.query)
             try:
-                limit = int(query.get("limit", ["20"])[0])
-            except ValueError:
-                self._error(400, "The history limit must be an integer.")
+                limit = int(query.get("limit", ["25"])[0])
+                offset = int(query.get("offset", ["0"])[0])
+                pinned_value = query.get("pinned", ["0"])[0].lower()
+                if pinned_value not in {"0", "1", "true", "false"}:
+                    raise ValueError("Pinned filter must be 0 or 1.")
+                result = self.server.application.search_runs(
+                    limit=limit,
+                    offset=offset,
+                    scenario=query.get("scenario", [None])[0] or None,
+                    policy=query.get("policy", [None])[0] or None,
+                    status=query.get("status", [None])[0] or None,
+                    query=query.get("q", [""])[0],
+                    pinned_only=pinned_value in {"1", "true"},
+                )
+            except (ValueError, TypeError) as error:
+                self._error(400, str(error))
                 return
-            self._json(200, {"runs": self.server.application.list_runs(limit)})
+            self._json(200, result)
             return
 
         import re
@@ -234,6 +260,25 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlsplit(self.path)
         import re
+        rerun_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/rerun", parsed.path)
+        if rerun_match:
+            try:
+                record = self.server.application.rerun_run(rerun_match.group(1))
+            except ValueError as error:
+                self._error(400, str(error))
+                return
+            except RuntimeError as error:
+                self._error(409, str(error))
+                return
+            except Exception:
+                self._error(500, "The experiment could not be re-run.")
+                return
+            if record is None:
+                self._error(404, "Source experiment not found.")
+                return
+            self._json(202, record)
+            return
+
         cancel_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/cancel", parsed.path)
         if cancel_match:
             try:
@@ -280,6 +325,29 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._error(500, "The application could not start this experiment.")
             return
         self._json(202, record)
+
+
+    def do_PATCH(self) -> None:
+        if not self._guard(require_origin=True):
+            return
+        import re
+        match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/metadata", urlsplit(self.path).path)
+        if not match:
+            self._error(404, "Route not found.")
+            return
+        try:
+            payload = self._read_json()
+            record = self.server.application.update_run_metadata(match.group(1), payload)
+        except ValueError as error:
+            self._error(400, str(error))
+            return
+        except Exception:
+            self._error(500, "Run metadata could not be saved.")
+            return
+        if record is None:
+            self._error(404, "Experiment not found.")
+            return
+        self._json(200, record)
 
     def do_DELETE(self) -> None:
         if not self._guard(require_origin=True):
