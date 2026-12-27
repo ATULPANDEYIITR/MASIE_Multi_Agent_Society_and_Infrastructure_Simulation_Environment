@@ -53,3 +53,14 @@
 - Added self-contained HTML reports with configuration, descriptive results, paired deltas and model caveats.
 - Added application tests and expanded Playwright desktop/mobile browser acceptance for templates, comparisons and research exports.
 - This 0.4.0 work is on branch agent/masie-next-five-developments-2026-12-26 and is not merged into main.
+
+
+## MASIE 0.5.0 research workspace branch
+
+- Added schema-v4 run annotations: labels, normalized tags, research notes, pinned state, updated timestamp and source-run lineage.
+- Added searchable and paginated run history with parameterized scenario, policy, status, text and pinned filters; pinned runs sort first.
+- Added configuration-preserving reruns with explicit parent-run provenance.
+- Added a multi-run completed-history ZIP archive with per-file SHA-256 checksums and size/count limits.
+- Added deterministic percentile-bootstrap intervals to matched-run comparisons, with clear descriptive-only interpretation limits.
+- Added automated API and Chromium browser coverage for annotations, filters, archive downloads, rerun lineage and mobile layout.
+- This work is on branch agent/masie-v05-research-workspace-2026-12-27 and is stacked on the unmerged 0.4.0 development branch.

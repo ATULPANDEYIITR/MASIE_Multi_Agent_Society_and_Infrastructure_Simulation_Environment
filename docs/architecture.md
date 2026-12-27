@@ -99,3 +99,12 @@ The comparison endpoint accepts two completed individual-policy runs only when s
 ## Research exports
 
 The ZIP bundle contains a versioned manifest, summary JSON and original CSV. The manifest stores application and run provenance together with a SHA-256 checksum and byte count for the CSV. A separate self-contained HTML report includes run configuration, descriptive distributions and paired policy deltas and includes interpretation limits.
+
+
+## Research workspace and catalog schema 4
+
+The SQLite run record stores an optional display label, normalized tag list, research notes, a pinned flag, source-run lineage and the latest metadata update time. Existing run history is preserved during the schema 3 to 4 migration. The local API supports parameterized scenario/policy/status/pinned/search filters and offset pagination; user-supplied values are always SQL parameters rather than interpolated SQL fragments.
+
+A rerun creates a new experiment record and preserves the source run ID without changing the scenario, policy, tick count, replication count or base seed. A completed-history archive contains per-run original CSV and summary files, with file sizes and SHA-256 digests in its manifest. The archive is bounded by a maximum run count and uncompressed byte size.
+
+Matched historical comparisons additionally compute a deterministic percentile-bootstrap interval from the paired per-replication deltas. The interval describes resampling variability within the chosen simulation outputs. It does not calibrate the model or establish real-world causal effects.

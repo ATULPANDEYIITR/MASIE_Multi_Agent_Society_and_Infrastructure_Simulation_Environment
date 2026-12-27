@@ -126,3 +126,24 @@ Completed experiments can be exported as a ZIP containing a versioned JSON manif
 ## Standalone research reports
 
 The HTML research report includes run provenance, configuration, per-policy metrics, paired deltas where available, a source CSV checksum and model limitations. It is self-contained and does not load third-party fonts, JavaScript or chart services. Treat its statistics as descriptive simulation outputs, not calibrated forecasts or operational advice.
+
+
+## Research annotations and pinned runs
+
+Open a completed run and use the Research annotations panel to save a display label, up to eight tags, notes and a pinned flag. Labels and tags are limited to printable text; notes are limited to 2,000 characters. Annotations are stored locally with the run and are included in multi-run archive metadata. Pinned runs appear first in history.
+
+## Search and paginate experiment history
+
+Use the history controls to filter by scenario, policy, lifecycle status or pinned state. Search matches run IDs, labels, tags and notes. Results are returned in stable pages of 25, with the total result count shown beside Previous/Next controls. Filters are applied on the local SQLite catalog.
+
+## Re-run a previous configuration
+
+Open a run and choose Rerun configuration. MASIE creates a new run using the original scenario, policy, ticks, replication count and seed. The new record stores the source run identifier so a chain of reproduced experiments remains traceable. Re-running does not overwrite the original run or its output.
+
+## Completed history archive
+
+Choose Export completed archive above the history table. The ZIP contains a manifest plus a folder per included completed run, with the original validated CSV and the stored summary JSON. The manifest records run configuration, annotations, source-run lineage, byte sizes and SHA-256 checksums. The archive includes at most the 250 most recent completed runs and rejects uncompressed exports above 256 MiB. Verify the checksums before using transferred files.
+
+## Matched comparison bootstrap interval
+
+Historical comparisons now include a deterministic 95% percentile-bootstrap interval for the paired mean delta. MASIE draws 2,000 resamples from the empirical matched-seed deltas using a seed derived from the compared run IDs and metric. Repeating the same comparison therefore returns the same interval. This is a resampling summary of model outputs, not a calibrated confidence interval for a real-world effect.

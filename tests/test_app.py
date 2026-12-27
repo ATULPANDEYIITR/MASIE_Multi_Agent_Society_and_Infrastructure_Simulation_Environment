@@ -422,5 +422,127 @@ class ExperimentStudioTests(unittest.TestCase):
         self.assertIn("restarted", record["error"])
 
 
+    def test_run_annotations_are_validated_searchable_and_pinned(self):
+        status, accepted, _ = self.post_run({
+            "scenario": "baseline", "policy": "none", "ticks": 2, "replications": 1, "seed": 91
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+
+        status, record, _ = self.request(
+            "PATCH",
+            f"/api/runs/{accepted['id']}/metadata",
+            {
+                "label": "  Paper baseline  ",
+                "tags": ["reviewed", "paper-1", "REVIEWED"],
+                "notes": "Primary baseline for the manuscript.",
+                "pinned": True,
+            },
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(record["label"], "Paper baseline")
+        self.assertEqual(record["tags"], ["reviewed", "paper-1"])
+        self.assertTrue(record["pinned"])
+
+        result = self.server.application.search_runs(
+            limit=1, scenario="baseline", policy="none", status="completed",
+            query="paper baseline", pinned_only=True
+        )
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["runs"][0]["id"], accepted["id"])
+        self.assertFalse(result["has_more"])
+
+        status, body, _ = self.request(
+            "PATCH",
+            f"/api/runs/{accepted['id']}/metadata",
+            {"tags": ["bad\n tag"]},
+            {"Origin": self.origin},
+        )
+        self.assertEqual(status, 400)
+
+    def test_history_filters_return_stable_pages_and_totals(self):
+        run_ids = []
+        for policy, seed in (("none", 11), ("combined", 12)):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 2, "replications": 1, "seed": seed
+            })
+            self.assertEqual(status, 202)
+            self.assertEqual(self.wait_for_run(accepted["id"])["status"], "completed")
+            run_ids.append(accepted["id"])
+        first = self.server.application.search_runs(limit=1, scenario="stress", status="completed", offset=0)
+        second = self.server.application.search_runs(limit=1, scenario="stress", status="completed", offset=1)
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(len(first["runs"]), 1)
+        self.assertEqual(len(second["runs"]), 1)
+        self.assertNotEqual(first["runs"][0]["id"], second["runs"][0]["id"])
+        self.assertFalse(first["has_more"] is False)
+        self.assertFalse(second["has_more"])
+
+    def test_rerun_preserves_configuration_and_records_lineage(self):
+        status, source, _ = self.post_run({
+            "scenario": "recovery", "policy": "microgrid", "ticks": 3, "replications": 2, "seed": 606
+        })
+        self.assertEqual(status, 202)
+        original = self.wait_for_run(source["id"])
+        self.assertEqual(original["status"], "completed")
+
+        status, rerun, _ = self.request(
+            "POST", f"/api/runs/{source['id']}/rerun", headers={"Origin": self.origin}
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(rerun["source_run_id"], source["id"])
+        for field in ("scenario", "policy", "ticks", "replications", "seed"):
+            self.assertEqual(rerun[field], original[field])
+        completed = self.wait_for_run(rerun["id"])
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(completed["source_run_id"], source["id"])
+
+    def test_history_archive_contains_verified_csv_and_summary_files(self):
+        completed = []
+        for policy, seed in (("none", 17), ("conservation", 18)):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 2, "replications": 1, "seed": seed
+            })
+            self.assertEqual(status, 202)
+            completed.append(self.wait_for_run(accepted["id"]))
+        archive_bytes = self.server.application.build_history_bundle()
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            names = set(archive.namelist())
+            self.assertIn("README.txt", names)
+            self.assertIn("manifest.json", names)
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual(manifest["bundle_format"], "masie-history-archive")
+            self.assertEqual(manifest["included_runs"], 2)
+            for record in completed:
+                entry = next(item for item in manifest["runs"] if item["id"] == record["id"])
+                csv_data = archive.read(f"runs/{record['id']}/results.csv")
+                summary_data = archive.read(f"runs/{record['id']}/summary.json")
+                self.assertEqual(
+                    entry["files"]["results.csv"]["sha256"],
+                    hashlib.sha256(csv_data).hexdigest(),
+                )
+                self.assertEqual(
+                    entry["files"]["summary.json"]["sha256"],
+                    hashlib.sha256(summary_data).hexdigest(),
+                )
+
+    def test_matched_comparison_includes_deterministic_bootstrap_interval(self):
+        records = []
+        for policy in ("none", "combined"):
+            status, accepted, _ = self.post_run({
+                "scenario": "stress", "policy": policy, "ticks": 2, "replications": 3, "seed": 909
+            })
+            self.assertEqual(status, 202)
+            records.append(self.wait_for_run(accepted["id"]))
+        first = self.server.application.compare_runs([records[0]["id"], records[1]["id"]])
+        second = self.server.application.compare_runs([records[0]["id"], records[1]["id"]])
+        self.assertEqual(first, second)
+        for metric in first["metrics"]:
+            interval = metric["delta_bootstrap_ci95"]
+            self.assertEqual(len(interval), 2)
+            self.assertLessEqual(interval[0], interval[1])
+
+
 if __name__ == "__main__":
     unittest.main()
